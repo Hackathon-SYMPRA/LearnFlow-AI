@@ -7,16 +7,54 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+_VALID_INTENTS = {
+    "CHAT",
+    "GENERATE_NOTES",
+    "GENERATE_MINDMAP",
+    "AI_TEACHER_TEST",
+    "GENERATE_QUIZ",
+    "GENERATE_FLASHCARDS",
+    "UNKNOWN",
+}
+
+def _extract_first_json_object(text: str) -> str:
+    start = text.find("{")
+    if start == -1:
+        return text
+    depth = 0
+    in_string = False
+    escape = False
+    for idx in range(start, len(text)):
+        ch = text[idx]
+        if escape:
+            escape = False
+            continue
+        if ch == "\\" and in_string:
+            escape = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if not in_string:
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start : idx + 1]
+    return text
+
 class SympraAgentParser:
     def __init__(self):
-        self.client = AsyncGroq(api_key=settings.GROQ_API_KEY)
+        self.client = AsyncGroq(api_key=settings.GROQ_API_KEY, timeout=20.0)
         self.models_to_try = [
             "openai/gpt-oss-20b",
+            "llama-3.3-70b-versatile",
             "groq/compound",
             "qwen/qwen3.6-27b",
-            "llama-3.3-70b-versatile",
             "groq/compound-mini"
         ]
+        self._json_mode_models = {"openai/gpt-oss-20b", "llama-3.3-70b-versatile"}
 
     async def parse_intent(self, transcript: str, current_page: str) -> Dict[str, Any]:
         system_prompt = """
@@ -61,31 +99,44 @@ class SympraAgentParser:
             result_text = ""
             try:
                 logger.info(f"Parsing intent with model {model} for transcript: '{transcript}'")
-                response = await self.client.chat.completions.create(
-                    model=model,
-                    messages=[
+                kwargs: Dict[str, Any] = {
+                    "model": model,
+                    "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": prompt}
                     ],
-                    temperature=0.1, 
-                    response_format={"type": "json_object"}
-                )
+                    "temperature": 0.1,
+                    "timeout": 20.0,
+                }
+                if model in self._json_mode_models:
+                    kwargs["response_format"] = {"type": "json_object"}
+                response = await self.client.chat.completions.create(**kwargs)
+                if not response.choices:
+                    continue
                 
                 result_text = response.choices[0].message.content or ""
-                # Clean think tags if present
                 if "</think>" in result_text:
                     result_text = result_text.split("</think>")[-1]
                 result_text = re.sub(r'<think>[\s\S]*?$', '', result_text, flags=re.IGNORECASE)
                 result_text = re.sub(r'<think>[\s\S]*?</think>', '', result_text, flags=re.IGNORECASE).strip()
 
-                # Extract JSON object substring if model output contains preamble
-                json_match = re.search(r'\{[\s\S]*\}', result_text)
-                if json_match:
-                    result_text = json_match.group(0)
-
-                logger.info(f"LLM ({model}) Extracted JSON: {result_text}")
-                return json.loads(result_text)
-            except json.JSONDecodeError as e:
+                result_text = _extract_first_json_object(result_text)
+                parsed = json.loads(result_text)
+                if not isinstance(parsed, dict):
+                    raise ValueError("Parsed intent payload is not a JSON object")
+                intent = parsed.get("intent", "UNKNOWN")
+                if intent not in _VALID_INTENTS:
+                    intent = "UNKNOWN"
+                params = parsed.get("parameters")
+                if not isinstance(params, dict):
+                    params = {}
+                return {
+                    "detected_language": str(parsed.get("detected_language") or "en"),
+                    "intent": intent,
+                    "parameters": params,
+                    "speech_reply": str(parsed.get("speech_reply") or "Processing your request."),
+                }
+            except (json.JSONDecodeError, ValueError) as e:
                 logger.error(f"JSON Parsing Error with model {model}: {e} - Raw output: {result_text}")
                 last_error = e
             except Exception as e:

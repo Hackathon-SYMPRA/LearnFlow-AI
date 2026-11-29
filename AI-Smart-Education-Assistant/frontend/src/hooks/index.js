@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export function useOnlineStatus() {
   const [isOnline, setIsOnline] = useState(
@@ -29,11 +29,27 @@ export function useLocalStorage(key, initialValue) {
     }
   });
 
+  useEffect(() => {
+    try {
+      const item = window.localStorage.getItem(key);
+      setStoredValue(item ? JSON.parse(item) : initialValue);
+    } catch {
+      setStoredValue(initialValue);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
   const setValue = useCallback(
-    (value) => {
+    (valueOrUpdater) => {
       try {
-        setStoredValue(value);
-        window.localStorage.setItem(key, JSON.stringify(value));
+        setStoredValue((prev) => {
+          const nextValue =
+            typeof valueOrUpdater === "function"
+              ? valueOrUpdater(prev)
+              : valueOrUpdater;
+          window.localStorage.setItem(key, JSON.stringify(nextValue));
+          return nextValue;
+        });
       } catch {
         console.error("Failed to save to localStorage");
       }
@@ -84,12 +100,20 @@ export function useIsTablet() {
 
 export function useCopyToClipboard() {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   const copy = useCallback(async (text) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch (error) {
       console.error("Failed to copy:", error);
     }
@@ -99,24 +123,37 @@ export function useCopyToClipboard() {
 }
 
 export function useAsync(fn, deps = []) {
+  const mountedRef = useRef(true);
   const [state, setState] = useState({
     data: null,
     loading: true,
     error: null,
-    refetch: async () => {},
   });
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const execute = useCallback(async () => {
-    setState((prev) => ({ ...prev, loading: true, error: null }));
+    if (mountedRef.current) {
+      setState((prev) => ({ ...prev, loading: true, error: null }));
+    }
     try {
       const result = await fn();
-      setState((prev) => ({ ...prev, data: result, loading: false }));
+      if (mountedRef.current) {
+        setState({ data: result, loading: false, error: null });
+      }
     } catch (error) {
-      setState((prev) => ({
-        ...prev,
-        error: error instanceof Error ? error : new Error("Unknown error"),
-        loading: false,
-      }));
+      if (mountedRef.current) {
+        setState((prev) => ({
+          ...prev,
+          error: error instanceof Error ? error : new Error("Unknown error"),
+          loading: false,
+        }));
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);

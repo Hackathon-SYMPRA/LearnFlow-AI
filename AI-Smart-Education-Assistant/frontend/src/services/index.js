@@ -26,11 +26,15 @@ export const authService = {
     return api.post("/auth/forgot-password", { email });
   },
 
-  async resetPassword(token, password, confirmPassword) {
+  async refresh(refreshToken) {
+    return api.post("/auth/refresh", { refresh_token: refreshToken });
+  },
+
+  async resetPassword(token, newPassword, confirmPassword) {
     return api.post("/auth/reset-password", {
       token,
-      password,
-      confirmPassword,
+      new_password: newPassword,
+      confirm_new_password: confirmPassword || newPassword,
     });
   },
 };
@@ -40,11 +44,11 @@ export const documentService = {
     return api.get("/documents");
   },
 
-  async upload(file, subject, onProgress) {
+  async upload(file, subject, onProgress, config = {}) {
     const formData = new FormData();
     formData.append("file", file);
     if (subject) formData.append("subject", subject);
-    return api.upload("/documents", formData, onProgress);
+    return api.upload("/documents", formData, onProgress, config);
   },
 
   async remove(id) {
@@ -60,7 +64,7 @@ export const documentService = {
   },
 
   async rename(id, name) {
-    return api.patch(`/documents/${id}`, { name });
+    return api.patch(`/documents/${id}`, { original_name: name });
   },
 
   async replace(id, file, onProgress) {
@@ -78,7 +82,7 @@ export const documentService = {
   },
 
   async duplicateDetect(name, size) {
-    return api.post("/documents/detect-duplicate", { name, size });
+    return api.post("/documents/detect-duplicate", { original_name: name, file_size: size });
   },
 };
 
@@ -104,7 +108,7 @@ export const chatService = {
   },
 
   streamMessage(sessionId, message, options = {}, onChunk, onDone, onError) {
-    api.stream(
+    return api.stream(
       `/chat/sessions/${sessionId}/messages/stream`,
       { message, ...options },
       onChunk,
@@ -147,8 +151,11 @@ export const quizService = {
     return api.get(`/quizzes/${id}`);
   },
 
-  async submitAttempt(quizId, answers) {
-    return api.post(`/quizzes/${quizId}/attempts`, { answers });
+  async submitAttempt(quizId, attemptPayload) {
+    if (attemptPayload && typeof attemptPayload === "object" && "score" in attemptPayload) {
+      return api.post(`/quizzes/${quizId}/attempts`, attemptPayload);
+    }
+    return api.post(`/quizzes/${quizId}/attempts`, { answers: attemptPayload || {}, score: 0, percentage: 0 });
   },
 
   async listAttempts(quizId) {
@@ -260,19 +267,37 @@ export const subjectService = {
 
 export const searchService = {
   async global(query, options) {
-    return api.get("/search", { params: { query, ...options } });
+    return api.get("/search", { params: { keyword: query, ...options } });
   },
 };
 
 export const notificationCategoryService = {};
+
+export const settingsService = {
+  async get() {
+    return api.get("/settings");
+  },
+
+  async update(data) {
+    return api.patch("/settings", data);
+  },
+};
 
 export const userService = {
   async updateProfile(data) {
     return api.patch("/users/profile", data);
   },
 
-  async changePassword(currentPassword, newPassword) {
-    return api.post("/users/password", { currentPassword, newPassword });
+  async changePassword(currentPassword, newPassword, confirmPassword) {
+    return api.post("/users/password", {
+      current_password: currentPassword,
+      new_password: newPassword,
+      confirm_new_password: confirmPassword || newPassword,
+    });
+  },
+
+  async deleteAccount() {
+    return api.delete("/users/me");
   },
 };
 
@@ -288,5 +313,8 @@ export const aiService = {
   },
   async evaluateMockTestAnswer(document_id, language, user_answer, chat_history) {
     return api.post("/ai/mock-test/evaluate", { document_id, language, user_answer, chat_history });
+  },
+  async parseVoiceIntent(transcript, current_page) {
+    return api.post("/ai/agent/intent", { transcript, current_page });
   },
 };

@@ -1,21 +1,50 @@
-import os, re
-from typing import List, Dict
+import re
+from typing import List, Dict, Optional
 from groq import AsyncGroq
-import base64
 
 from app.core.config import settings
 
 import logging
 logger = logging.getLogger(__name__)
 
+_DEVANAGARI_LANGS = {"marathi", "hindi", "sanskrit", "nepali"}
+
+def _script_reminder(language: Optional[str]) -> str:
+    if not language or language.lower() == "english":
+        return ""
+    if language.lower() in _DEVANAGARI_LANGS:
+        return f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} in Devanagari script. Do NOT use English sentences.]"
+    return f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} using its native script. Do NOT use English sentences.]"
+
+def _format_image_url(img_b64: str) -> str:
+    if img_b64.startswith("data:image/"):
+        return img_b64
+    if "," in img_b64:
+        img_b64 = img_b64.split(",", 1)[1]
+    return f"data:image/jpeg;base64,{img_b64}"
+
 class AIGenerator:
     def __init__(self):
-        self.client = AsyncGroq(api_key=settings.GROQ_API_KEY)
+        self.client = AsyncGroq(api_key=settings.GROQ_API_KEY, timeout=30.0)
         self.text_model = "openai/gpt-oss-20b"
-        self.vision_model = "openai/gpt-oss-20b"
+        self.vision_model = "meta-llama/llama-4-scout-17b-16e-instruct"
 
-    async def _create_completion(self, messages: List[Dict], temperature: float = 0.7, max_tokens: int = 2048, response_format: dict = None) -> str:
-        models_to_try = ["openai/gpt-oss-20b", "groq/compound", "qwen/qwen3.6-27b", "llama-3.3-70b-versatile", "groq/compound-mini"]
+    async def _create_completion(
+        self,
+        messages: List[Dict],
+        temperature: float = 0.7,
+        max_tokens: int = 2048,
+        response_format: dict = None,
+        models: Optional[List[str]] = None,
+    ) -> str:
+        models_to_try = models or [
+            "openai/gpt-oss-20b",
+            "llama-3.3-70b-versatile",
+            "groq/compound",
+            "qwen/qwen3.6-27b",
+            "groq/compound-mini",
+        ]
+        json_capable = {"openai/gpt-oss-20b", "llama-3.3-70b-versatile"}
         last_error = None
         for model in models_to_try:
             try:
@@ -23,13 +52,15 @@ class AIGenerator:
                     "model": model,
                     "messages": messages,
                     "temperature": temperature,
-                    "max_tokens": max_tokens
+                    "max_tokens": max_tokens,
+                    "timeout": 30.0,
                 }
-                if response_format:
+                if response_format and model in json_capable:
                     kwargs["response_format"] = response_format
                 response = await self.client.chat.completions.create(**kwargs)
+                if not response.choices:
+                    continue
                 content = response.choices[0].message.content or ""
-                # Strip out <think>...</think> reasoning blocks if present
                 if "</think>" in content:
                     content = content.split("</think>")[-1]
                 content = re.sub(r'<think>[\s\S]*?$', '', content, flags=re.IGNORECASE)
@@ -39,8 +70,9 @@ class AIGenerator:
                 logger.warning(f"Groq API call with model {model} failed: {e}. Trying fallback model...")
                 last_error = e
         
-        # If all Groq models fail, raise last error
-        raise last_error
+        if last_error:
+            raise last_error
+        raise RuntimeError("No completion returned by Groq models")
 
     def _build_context_string(self, chunks: List[Dict]) -> str:
         context_str = ""
@@ -97,27 +129,21 @@ class AIGenerator:
                     role = "user"
                 messages.append({"role": role, "content": content})
 
+        reminder = _script_reminder(language)
         if images and len(images) > 0:
-            content = [{"type": "text", "text": query}]
-            if language and language.lower() != "english":
-                content[0]["text"] += f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} in Devanagari script. Do NOT use English sentences.]"
+            content = [{"type": "text", "text": query + reminder}]
             for img_b64 in images:
-                if "," in img_b64:
-                    img_b64 = img_b64.split(",")[1]
                 content.append({
                     "type": "image_url",
-                    "image_url": {
-                        "url": f"data:image/jpeg;base64,{img_b64}"
-                    }
+                    "image_url": {"url": _format_image_url(img_b64)}
                 })
             messages.append({"role": "user", "content": content})
-            model_to_use = self.vision_model
+            vision_models = [self.vision_model, "llama-3.2-90b-vision-preview", "openai/gpt-oss-20b"]
+            return await self._create_completion(messages, temperature=0.7, max_tokens=1024, models=vision_models)
         else:
-            final_query = query
-            if language and language.lower() != "english":
-                final_query += f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} in Devanagari script. Do NOT use English sentences.]"
-        messages.append({"role": "user", "content": final_query})
-        return await self._create_completion(messages, temperature=0.7, max_tokens=1024)
+            final_query = query + reminder
+            messages.append({"role": "user", "content": final_query})
+            return await self._create_completion(messages, temperature=0.7, max_tokens=1024)
 
     async def generate_chat_stream(
         self, 
@@ -154,25 +180,18 @@ class AIGenerator:
                     role = "user"
                 messages.append({"role": role, "content": content})
 
+        reminder = _script_reminder(language)
         if images and len(images) > 0:
-            content = [{"type": "text", "text": query}]
-            if language and language.lower() != "english":
-                content[0]["text"] += f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} in Devanagari script. Do NOT use English sentences.]"
+            content = [{"type": "text", "text": query + reminder}]
             for img_b64 in images:
-                if "," in img_b64:
-                    img_b64 = img_b64.split(",")[1]
                 content.append({
                     "type": "image_url",
-                    "image_url": {
-                        "url": f"data:image/jpeg;base64,{img_b64}"
-                    }
+                    "image_url": {"url": _format_image_url(img_b64)}
                 })
             messages.append({"role": "user", "content": content})
             model_to_use = self.vision_model
         else:
-            final_query = query
-            if language and language.lower() != "english":
-                final_query += f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} in Devanagari script. Do NOT use English sentences.]"
+            final_query = query + reminder
             messages.append({"role": "user", "content": final_query})
             model_to_use = self.text_model
         
@@ -182,14 +201,49 @@ class AIGenerator:
                 messages=messages,
                 temperature=0.7,
                 max_tokens=1024,
-                stream=True
+                stream=True,
+                timeout=30.0,
             )
+            in_think = False
+            pending = ""
             async for chunk in stream:
-                if chunk.choices[0].delta.content is not None:
-                    yield chunk.choices[0].delta.content
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta.content
+                if delta is None:
+                    continue
+                pending += delta
+                if in_think:
+                    end_idx = pending.lower().find("</think>")
+                    if end_idx != -1:
+                        pending = pending[end_idx + len("</think>"):]
+                        in_think = False
+                    else:
+                        if len(pending) > 16:
+                            pending = pending[-16:]
+                        continue
+                start_idx = pending.lower().find("<think>")
+                if start_idx != -1:
+                    before = pending[:start_idx]
+                    if before:
+                        yield before
+                    rest = pending[start_idx + len("<think>"):]
+                    end_idx = rest.lower().find("</think>")
+                    if end_idx != -1:
+                        pending = rest[end_idx + len("</think>"):]
+                    else:
+                        pending = rest
+                        in_think = True
+                        continue
+                if pending and not pending.endswith("<"):
+                    yield pending
+                    pending = ""
+            if pending and not in_think:
+                yield pending
         except Exception as e:
-            logger.warn(f"Stream failed with {model_to_use}: {e}. Falling back to non-stream completion.")
-            text = await self._create_completion(messages, temperature=0.7, max_tokens=1024)
+            logger.warning(f"Stream failed with {model_to_use}: {e}. Falling back to non-stream completion.")
+            fallback_models = [self.vision_model, "llama-3.2-90b-vision-preview"] if (images and len(images) > 0) else None
+            text = await self._create_completion(messages, temperature=0.7, max_tokens=1024, models=fallback_models)
             yield text
 
     async def generate_quiz(self, context_chunks: List[Dict], difficulty: str = "Medium", num_questions: int = 5) -> str:
@@ -383,15 +437,17 @@ class AIGenerator:
         """
         
         messages = [{"role": "system", "content": system_prompt}]
+        reminder = _script_reminder(language)
         if history:
             for msg in history:
-                messages.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
-            if language and language.lower() != "english" and messages[-1]["role"] == "user":
-                messages[-1]["content"] += f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} in Devanagari script. Do NOT use English sentences.]"
+                role = msg.get("role", "user")
+                if role not in ["system", "user", "assistant"]:
+                    role = "user"
+                messages.append({"role": role, "content": msg.get("content", "")})
+            if reminder and messages[-1]["role"] == "user":
+                messages[-1]["content"] += reminder
         else:
-            msg_content = "Hello Teacher! Please ask me my first mock test question based on my uploaded study material."
-            if language and language.lower() != "english":
-                msg_content += f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} in Devanagari script. Do NOT use English sentences.]"
+            msg_content = "Hello Teacher! Please ask me my first mock test question based on my uploaded study material." + reminder
             messages.append({"role": "user", "content": msg_content})
 
         raw_q = await self._create_completion(messages, temperature=0.7, max_tokens=400)
@@ -441,11 +497,12 @@ class AIGenerator:
         messages = [{"role": "system", "content": system_prompt}]
         if history:
             for msg in history:
-                messages.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
+                role = msg.get("role", "user")
+                if role not in ["system", "user", "assistant"]:
+                    role = "user"
+                messages.append({"role": role, "content": msg.get("content", "")})
                 
-        user_msg = user_answer
-        if language and language.lower() != "english":
-            user_msg += f"\n\n[CRITICAL REMINDER: You MUST respond ENTIRELY in {language} in Devanagari script. Do NOT use English sentences.]"
+        user_msg = user_answer + _script_reminder(language)
         messages.append({"role": "user", "content": user_msg})
 
         return await self._create_completion(messages, temperature=0.7, max_tokens=2048)

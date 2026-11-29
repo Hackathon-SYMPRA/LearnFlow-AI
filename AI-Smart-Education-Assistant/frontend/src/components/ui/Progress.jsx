@@ -23,9 +23,10 @@ export const Progress = ({
   color = "primary",
   className,
 }) => {
+  const safeMax = max > 0 ? max : 100;
   const percentage = Math.min(
     100,
-    Math.max(0, Math.round((value / max) * 100)),
+    Math.max(0, Math.round((Number(value || 0) / safeMax) * 100)),
   );
 
   return (

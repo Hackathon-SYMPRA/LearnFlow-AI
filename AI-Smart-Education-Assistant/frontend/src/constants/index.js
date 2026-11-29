@@ -8,6 +8,8 @@ export const DEFAULT_THEME = import.meta.env.VITE_DEFAULT_THEME || "light";
 export const ROUTES = {
   dashboard: "/dashboard",
   upload: "/upload",
+  library: "/library",
+  subjects: "/subjects",
   chat: "/chat",
   notes: "/notes",
   mindmap: "/mindmap",
@@ -19,10 +21,16 @@ export const ROUTES = {
   analytics: "/analytics",
   profile: "/profile",
   settings: "/settings",
+  login: "/login",
+  register: "/register",
+  forgotPassword: "/forgot-password",
+  resetPassword: "/reset-password",
+  sessionExpired: "/session-expired",
 };
 
 export const STORAGE_KEYS = {
   TOKEN: "edumind_token",
+  REFRESH_TOKEN: "edumind_refresh_token",
   USER: "edumind_user",
   THEME: "edumind_theme",
   SIDEBAR_COLLAPSED: "edumind_sidebar_collapsed",
@@ -128,7 +136,7 @@ export const FILE_TYPES = {
   text: ["text/plain", "text/markdown", "text/csv"],
 };
 
-export const MAX_FILE_SIZE = 50 * 1024 * 1024;
+export const MAX_FILE_SIZE = 10 * 1024 * 1024;
 
 export const QUERY_KEYS = {
   USER: "user",

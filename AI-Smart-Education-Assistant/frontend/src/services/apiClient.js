@@ -29,13 +29,50 @@ class ApiClient {
 
     this.instance.interceptors.response.use(
       (response) => response,
-      (error) => {
+      async (error) => {
+        const originalRequest = error.config;
+        if (
+          error.response?.status === 401 &&
+          originalRequest &&
+          !originalRequest._retry &&
+          !originalRequest.url?.includes("/auth/login") &&
+          !originalRequest.url?.includes("/auth/refresh")
+        ) {
+          const refreshToken = storage.get(STORAGE_KEYS.REFRESH_TOKEN);
+          if (refreshToken) {
+            originalRequest._retry = true;
+            try {
+              const refreshRes = await axios.post(`${API_BASE_URL}/auth/refresh`, {
+                refresh_token: refreshToken,
+              });
+              const tokens = refreshRes.data?.data || refreshRes.data;
+              if (tokens?.access_token) {
+                storage.set(STORAGE_KEYS.TOKEN, tokens.access_token);
+                if (tokens.refresh_token) {
+                  storage.set(STORAGE_KEYS.REFRESH_TOKEN, tokens.refresh_token);
+                }
+                originalRequest.headers.Authorization = `Bearer ${tokens.access_token}`;
+                return this.instance(originalRequest);
+              }
+            } catch {
+              // Refresh failed; proceed to session expired redirect
+            }
+          }
+        }
+
         if (error.response?.status === 401) {
           storage.remove(STORAGE_KEYS.TOKEN);
+          storage.remove(STORAGE_KEYS.REFRESH_TOKEN);
           storage.remove(STORAGE_KEYS.USER);
           const path = window.location.pathname;
-          if (!path.includes("/login") && !path.includes("/register")) {
-            window.location.href = "/login";
+          if (
+            !path.includes("/login") &&
+            !path.includes("/register") &&
+            !path.includes("/session-expired") &&
+            !path.includes("/forgot-password") &&
+            !path.includes("/reset-password")
+          ) {
+            window.location.href = "/session-expired";
           }
         }
         return Promise.reject(this.normalizeError(error));
@@ -44,14 +81,16 @@ class ApiClient {
   }
 
   normalizeError(error) {
+    const data = error.response?.data;
     const message =
-      error.response?.data?.message ||
+      data?.message ||
+      data?.detail ||
       error.message ||
       "An unexpected error occurred. Please try again.";
     const normalizedError = new Error(message);
     normalizedError.status = error.response?.status;
-    normalizedError.code = error.response?.data?.code;
-    normalizedError.details = error.response?.data?.details;
+    normalizedError.code = data?.error || data?.code;
+    normalizedError.details = data?.validation_details || data?.details;
     return normalizedError;
   }
 
@@ -88,10 +127,12 @@ class ApiClient {
     return response.data;
   }
 
-  async upload(url, formData, onProgress) {
+  async upload(url, formData, onProgress, config = {}) {
     const response = await this.instance.post(url, formData, {
+      ...config,
       headers: {
         "Content-Type": "multipart/form-data",
+        ...(config.headers || {}),
       },
       timeout: 300000, // 5 minutes for uploads
       onUploadProgress: (progressEvent) => {
@@ -108,6 +149,7 @@ class ApiClient {
 
   stream(url, data, onChunk, onDone, onError) {
     const token = storage.get(STORAGE_KEYS.TOKEN);
+    const controller = new AbortController();
     fetch(`${API_BASE_URL}${url}`, {
       method: "POST",
       headers: {
@@ -115,26 +157,54 @@ class ApiClient {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify(data),
+      signal: controller.signal,
     })
       .then(async (response) => {
+        if (response.status === 401) {
+          storage.remove(STORAGE_KEYS.TOKEN);
+          storage.remove(STORAGE_KEYS.REFRESH_TOKEN);
+          storage.remove(STORAGE_KEYS.USER);
+          const path = window.location.pathname;
+          if (!path.includes("/login") && !path.includes("/session-expired")) {
+            window.location.href = "/session-expired";
+          }
+          throw new Error("Session expired. Please log in again.");
+        }
         if (!response.ok) {
-          throw new Error(`HTTP error! status: ${response.status}`);
+          let errMsg = `HTTP error! status: ${response.status}`;
+          try {
+            const errJson = await response.json();
+            errMsg = errJson?.message || errJson?.detail || errMsg;
+          } catch {
+            // ignore non-JSON error body
+          }
+          throw new Error(errMsg);
         }
         const reader = response.body?.getReader();
         if (!reader) {
           throw new Error("No response body");
         }
         const decoder = new TextDecoder();
-        while (true) {
+        let streaming = true;
+        while (streaming) {
           const { done, value } = await reader.read();
           if (done) {
+            streaming = false;
             onDone();
             break;
           }
           onChunk(decoder.decode(value, { stream: true }));
         }
       })
-      .catch(onError);
+      .catch((err) => {
+        if (err?.name === "AbortError") {
+          onDone();
+          return;
+        }
+        onError(err);
+      });
+
+    return () => controller.abort();
   }
 }
 

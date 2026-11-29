@@ -124,10 +124,10 @@ export const SessionExpiredPage = () => {
                   variant="outline"
                   size="lg"
                   fullWidth
-                  onClick={() => navigate("/")}
+                  onClick={() => navigate("/register")}
                   leftIcon={<Home className="h-4 w-4" aria-hidden="true" />}
                 >
-                  Continue as guest
+                  Create a new account
                 </Button>
               </motion.div>
 

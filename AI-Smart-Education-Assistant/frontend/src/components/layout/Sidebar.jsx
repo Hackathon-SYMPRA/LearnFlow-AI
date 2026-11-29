@@ -1,9 +1,11 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   LayoutDashboard,
   UploadCloud,
+  FolderOpen,
+  BookOpen,
   MessageSquare,
   BrainCircuit,
   Layers,
@@ -25,9 +27,13 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useIsMobile } from "@/hooks";
 import { cn } from "@/utils/format";
 import { CompactLogo } from "@/components/ui/CompactLogo";
+import { analyticsService } from "@/services";
+
 const navItems = [
   { route: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { route: "upload", label: "Upload Center", icon: UploadCloud },
+  { route: "library", label: "Library", icon: FolderOpen },
+  { route: "subjects", label: "Subjects", icon: BookOpen },
   { route: "chat", label: "AI Chat", icon: MessageSquare },
   { route: "notes", label: "Notes Generator", icon: Sparkles },
   { route: "mindmap", label: "Mind Map", icon: Network },
@@ -45,6 +51,21 @@ export const Sidebar = ({ isOpen, onClose }) => {
   const { sidebarCollapsed, toggleSidebar } = useApp();
   const { logout, user } = useAuth();
   const isMobile = useIsMobile();
+  const [xpStats, setXpStats] = useState({ xp: 0, level: 1 });
+
+  useEffect(() => {
+    let active = true;
+    analyticsService.getOverview()
+      .then((res) => {
+        if (!active || !res?.data) return;
+        setXpStats({
+          xp: Number(res.data.xp || 0),
+          level: Number(res.data.level || 1),
+        });
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const handleLogout = async () => {
     await logout();
@@ -169,25 +190,34 @@ export const Sidebar = ({ isOpen, onClose }) => {
                   {user.name || user.full_name || "User"}
                 </p>
                 <p className="truncate text-[10px] text-electric-500 font-semibold uppercase tracking-wider">
-                  Level 12 Scholar
+                  Level {xpStats.level} Scholar
                 </p>
               </div>
             </div>
             
             {/* XP Progress Bar */}
             <div className="space-y-1.5">
-              <div className="flex justify-between text-[10px] font-mono font-medium text-slate-500 dark:text-slate-400">
-                <span>2,450 XP</span>
-                <span>3,000 XP</span>
-              </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
-                <motion.div 
-                  initial={{ width: 0 }}
-                  animate={{ width: "81%" }}
-                  transition={{ duration: 1, delay: 0.5 }}
-                  className="h-full bg-gradient-to-r from-electric-500 to-cyber-400 rounded-full"
-                />
-              </div>
+              {(() => {
+                const nextLevelXp = xpStats.level * 250;
+                const prevLevelXp = (xpStats.level - 1) * 250;
+                const pct = Math.min(100, Math.max(5, Math.round(((xpStats.xp - prevLevelXp) / Math.max(1, nextLevelXp - prevLevelXp)) * 100)));
+                return (
+                  <>
+                    <div className="flex justify-between text-[10px] font-mono font-medium text-slate-500 dark:text-slate-400">
+                      <span>{xpStats.xp.toLocaleString()} XP</span>
+                      <span>{nextLevelXp.toLocaleString()} XP</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                      <motion.div
+                        initial={{ width: 0 }}
+                        animate={{ width: `${pct}%` }}
+                        transition={{ duration: 0.8 }}
+                        className="h-full bg-gradient-to-r from-electric-500 to-cyber-400 rounded-full"
+                      />
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         ) : null}

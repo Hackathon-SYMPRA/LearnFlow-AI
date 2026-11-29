@@ -18,6 +18,7 @@ import { Input } from "@/components/ui/Form";
 import { toast } from "@/components/ui/Toast";
 import { Card } from "@/components/ui/Card";
 import { resetPasswordSchema } from "@/utils/validation";
+import { authService } from "@/services";
 
 export const ResetPasswordPage = () => {
   const navigate = useNavigate();
@@ -32,17 +33,18 @@ export const ResetPasswordPage = () => {
     defaultValues: { newPassword: "", confirmPassword: "" },
   });
 
-  const onSubmit = async (_data) => {
+  const onSubmit = async (data) => {
     try {
-      // In production: call authService.resetPassword(token, data.newPassword)
+      await authService.resetPassword(token, data.newPassword, data.confirmPassword);
       setSuccess(true);
       toast.success("Password updated", {
         description: "Your password has been reset. You can now sign in.",
       });
       setTimeout(() => navigate("/login", { replace: true }), 1500);
-    } catch {
+    } catch (error) {
       toast.error("Reset failed", {
         description:
+          error?.message ||
           "This link may be expired or invalid. Please request a new password reset link.",
       });
     }

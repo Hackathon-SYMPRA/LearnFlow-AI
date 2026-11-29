@@ -13,7 +13,6 @@ import {
   Square,
   Sparkles,
   X,
-  ChevronUp,
   FileText,
   AlertTriangle,
 } from "lucide-react";
@@ -57,12 +56,26 @@ export const ChatInput = ({
   const [rows, setRows] = useState(MIN_ROWS);
   const [attachments, setAttachments] = useState([]);
   const [showSuggestions, setShowSuggestions] = useState(false);
-  const [showVoice, setShowVoice] = useState(false);
   const [recordingOpen, setRecordingOpen] = useState(false);
 
   const textareaRef = useRef(null);
   const fileInputRef = useRef(null);
   const suggestionsRef = useRef(null);
+  const focusTimerRef = useRef(null);
+  const attachmentsRef = useRef(attachments);
+
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+  }, [attachments]);
+
+  useEffect(() => {
+    return () => {
+      if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+      attachmentsRef.current.forEach((a) => {
+        if (a.previewUrl) URL.revokeObjectURL(a.previewUrl);
+      });
+    };
+  }, []);
 
   const charCount = value.length;
   const isOverLimit = charCount > MAX_MESSAGE_LENGTH;
@@ -176,7 +189,8 @@ export const ChatInput = ({
       return next.trim();
     });
     setShowSuggestions(false);
-    setTimeout(() => {
+    if (focusTimerRef.current) clearTimeout(focusTimerRef.current);
+    focusTimerRef.current = setTimeout(() => {
       textareaRef.current?.focus();
     }, 0);
   }, []);
@@ -257,7 +271,7 @@ export const ChatInput = ({
           disabled={disabled}
           placeholder={
             placeholder ??
-            "Ask anything about your study materials... (Enter to send, Shift+Enter for new line"
+            "Ask anything about your study materials... (Enter to send, Shift+Enter for new line)"
           }
           className="w-full resize-none bg-transparent px-4 pt-3.5 pb-11 pr-14 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none disabled:opacity-60 disabled:cursor-not-allowed max-h-64"
         />
@@ -290,12 +304,7 @@ export const ChatInput = ({
               type="button"
               onClick={() => setRecordingOpen(true)}
               disabled={disabled || isStreaming}
-              className={cn(
-                "flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed",
-                showVoice
-                  ? "bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400"
-                  : "text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800",
-              )}
+              className="flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
               aria-label="Voice input"
               title="Voice input"
             >
@@ -342,7 +351,7 @@ export const ChatInput = ({
                           className="w-full text-left rounded-xl px-3 py-2.5 text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                         >
                           <span className="text-primary-500 mr-1.5">
-                            \u2022
+                            •
                           </span>
                           {p}
                         </button>
@@ -408,20 +417,6 @@ export const ChatInput = ({
         onClose={() => setRecordingOpen(false)}
         onTranscript={onVoiceTranscript}
       />
-
-      <AnimatePresence>
-        {showVoice && (
-          <motion.div
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 4 }}
-            className="absolute -top-10 left-4 rounded-lg bg-slate-900 text-white text-xs px-3 py-1.5 shadow-lg"
-          >
-            Voice mode ready (stub UI)
-            <ChevronUp className="absolute -bottom-1 left-6 h-2 w-2 rotate-45 bg-slate-900" />
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 };

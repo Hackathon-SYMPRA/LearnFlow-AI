@@ -1,3 +1,4 @@
+import asyncio
 from typing import List, Dict, Optional
 from app.db.chromadb import chroma_db
 from app.core.config import settings
@@ -16,34 +17,23 @@ class RAGService:
         self.collection_name = "edumind_vectors"
 
     def get_or_create_collection(self):
-        client = chroma_db.get_client()
-        if not client:
-            raise RuntimeError("ChromaDB client is not initialized")
-        return client.get_or_create_collection(name=self.collection_name)
+        return chroma_db.get_or_create_collection(name=self.collection_name)
 
     def store_documents(self, chunks: List[Dict]):
         """
-        Store a list of chunks in ChromaDB.
-        Each chunk is a dict with 'content' and 'metadata'.
+        Store or update a list of chunks in ChromaDB.
         """
         if not chunks:
             return
             
         collection = self.get_or_create_collection()
-        
-        # Prepare data for ChromaDB
         documents = [chunk["content"] for chunk in chunks]
         metadatas = [chunk["metadata"] for chunk in chunks]
-        
-        # Generate unique IDs for each chunk based on document ID and chunk number
         ids = [f"{m.get('document_id', 'doc')}_{m.get('chunk_number', i)}" for i, m in enumerate(metadatas)]
         
-        # We manually generate embeddings because we pass them directly, or we can use an embedding function
-        # ChromaDB allows passing an embedding function directly when creating collection.
-        # But to be safe and agnostic, we can generate them via LangChain and pass them.
         try:
             embedded_docs = self.embeddings.embed_documents(documents)
-            collection.add(
+            collection.upsert(
                 documents=documents,
                 embeddings=embedded_docs,
                 metadatas=metadatas,
@@ -54,54 +44,52 @@ class RAGService:
             logger.error(f"Error storing in ChromaDB: {str(e)}")
             raise RuntimeError(f"Embedding generation or storage failed: {str(e)}")
 
+    async def store_documents_async(self, chunks: List[Dict]):
+        await asyncio.to_thread(self.store_documents, chunks)
+
+    def delete_document_vectors(self, document_id: str, user_id: str) -> None:
+        try:
+            collection = self.get_or_create_collection()
+            collection.delete(
+                where={
+                    "$and": [
+                        {"user_id": str(user_id)},
+                        {"document_id": str(document_id)},
+                    ]
+                }
+            )
+            logger.info(f"Deleted ChromaDB vectors for document {document_id}")
+        except Exception as e:
+            logger.warning(f"Failed deleting ChromaDB vectors for document {document_id}: {e}")
+
+    async def delete_document_vectors_async(self, document_id: str, user_id: str) -> None:
+        await asyncio.to_thread(self.delete_document_vectors, document_id, user_id)
+
     def similarity_search(self, query: str, user_id: str, top_k: int = 5, document_ids: Optional[List[str]] = None) -> List[Dict]:
         """
-        Search for similar chunks in ChromaDB with fallbacks to direct collection fetch
-        and file-on-disk extraction if vector search returns empty results.
+        Perform vector similarity search in ChromaDB scoped to user_id and optional document_ids,
+        falling back to direct collection fetch only if vector query returns empty or fails.
         """
         collection = self.get_or_create_collection()
-        
-        try:
-            where_clause = {"user_id": str(user_id)}
-            if document_ids and len(document_ids) > 0:
-                clean_doc_ids = [str(d) for d in document_ids if d]
-                if len(clean_doc_ids) == 1:
-                    where_clause = {
-                        "$and": [
-                            {"user_id": str(user_id)},
-                            {"document_id": clean_doc_ids[0]}
-                        ]
-                    }
-                elif len(clean_doc_ids) > 1:
-                    where_clause = {
-                        "$and": [
-                            {"user_id": str(user_id)},
-                            {"document_id": {"$in": clean_doc_ids}}
-                        ]
-                    }
-            
-            # 1. First try direct get from ChromaDB for the specified document_ids
-            if document_ids and len(document_ids) > 0:
-                try:
-                    get_results = collection.get(where=where_clause, limit=top_k)
-                    if get_results and get_results.get("documents") and len(get_results["documents"]) > 0:
-                        formatted = []
-                        docs = get_results["documents"]
-                        metas = get_results.get("metadatas", [{}] * len(docs))
-                        for doc, meta in zip(docs, metas):
-                            if doc and len(doc.strip()) > 0:
-                                formatted.append({
-                                    "content": doc,
-                                    "metadata": meta or {"document_id": document_ids[0]},
-                                    "score": 0.0
-                                })
-                        if formatted:
-                            logger.info(f"Direct collection get retrieved {len(formatted)} chunks for doc {document_ids}")
-                            return formatted
-                except Exception as ex_get:
-                    logger.warn(f"Direct collection get failed: {ex_get}")
 
-            # 2. Vector similarity search query
+        where_clause: Dict = {"user_id": str(user_id)}
+        clean_doc_ids = [str(d) for d in (document_ids or []) if d]
+        if len(clean_doc_ids) == 1:
+            where_clause = {
+                "$and": [
+                    {"user_id": str(user_id)},
+                    {"document_id": clean_doc_ids[0]}
+                ]
+            }
+        elif len(clean_doc_ids) > 1:
+            where_clause = {
+                "$and": [
+                    {"user_id": str(user_id)},
+                    {"document_id": {"$in": clean_doc_ids}}
+                ]
+            }
+
+        try:
             query_embedding = self.embeddings.embed_query(query)
             results = collection.query(
                 query_embeddings=[query_embedding],
@@ -110,43 +98,77 @@ class RAGService:
             )
             
             formatted_results = []
-            if results["documents"] and results["documents"][0]:
+            if results and results.get("documents") and results["documents"][0]:
                 docs = results["documents"][0]
-                metas = results["metadatas"][0]
-                distances = results["distances"][0] if "distances" in results and results["distances"] else [0] * len(docs)
+                metas = (results.get("metadatas") or [[]])[0] or [{}] * len(docs)
+                distances = (results.get("distances") or [[]])[0] or [0.0] * len(docs)
                 
                 for doc, meta, dist in zip(docs, metas, distances):
                     if doc and len(doc.strip()) > 0:
                         formatted_results.append({
                             "content": doc,
-                            "metadata": meta,
+                            "metadata": meta or {},
                             "score": dist
                         })
                     
             if formatted_results:
                 return formatted_results
 
-            # 3. Fallback: Search without document_id restriction for user
-            fallback_where = {"user_id": str(user_id)}
-            results_fallback = collection.query(
-                query_embeddings=[query_embedding],
-                n_results=top_k,
-                where=fallback_where
-            )
-            if results_fallback["documents"] and results_fallback["documents"][0]:
-                for doc, meta in zip(results_fallback["documents"][0], results_fallback["metadatas"][0]):
-                    if doc and len(doc.strip()) > 0:
-                        formatted_results.append({
-                            "content": doc,
-                            "metadata": meta,
-                            "score": 0.0
-                        })
-                if formatted_results:
-                    return formatted_results
+            # Fallback 1: Direct get for requested document_ids if query returned nothing
+            if clean_doc_ids:
+                get_results = collection.get(where=where_clause, limit=top_k)
+                if get_results and get_results.get("documents"):
+                    docs = get_results["documents"]
+                    metas = get_results.get("metadatas") or [{}] * len(docs)
+                    for doc, meta in zip(docs, metas):
+                        if doc and len(doc.strip()) > 0:
+                            formatted_results.append({
+                                "content": doc,
+                                "metadata": meta or {"document_id": clean_doc_ids[0]},
+                                "score": 0.0
+                            })
+                    if formatted_results:
+                        return formatted_results
 
+            # Fallback 2: User-wide semantic search if no document_ids were specified
+            if not clean_doc_ids:
+                results_fallback = collection.query(
+                    query_embeddings=[query_embedding],
+                    n_results=top_k,
+                    where={"user_id": str(user_id)}
+                )
+                if results_fallback and results_fallback.get("documents") and results_fallback["documents"][0]:
+                    docs = results_fallback["documents"][0]
+                    metas = (results_fallback.get("metadatas") or [[]])[0] or [{}] * len(docs)
+                    distances = (results_fallback.get("distances") or [[]])[0] or [0.0] * len(docs)
+                    for doc, meta, dist in zip(docs, metas, distances):
+                        if doc and len(doc.strip()) > 0:
+                            formatted_results.append({
+                                "content": doc,
+                                "metadata": meta or {},
+                                "score": dist
+                            })
+                    if formatted_results:
+                        return formatted_results
         except Exception as e:
             logger.error(f"Error in similarity search: {str(e)}")
-            
+            if clean_doc_ids:
+                try:
+                    get_results = collection.get(where=where_clause, limit=top_k)
+                    if get_results and get_results.get("documents"):
+                        docs = get_results["documents"]
+                        metas = get_results.get("metadatas") or [{}] * len(docs)
+                        return [
+                            {"content": doc, "metadata": meta or {"document_id": clean_doc_ids[0]}, "score": 0.0}
+                            for doc, meta in zip(docs, metas)
+                            if doc and len(doc.strip()) > 0
+                        ]
+                except Exception as ex_get:
+                    logger.warning(f"Direct collection fallback failed: {ex_get}")
+
         return []
+
+    async def similarity_search_async(self, query: str, user_id: str, top_k: int = 5, document_ids: Optional[List[str]] = None) -> List[Dict]:
+        return await asyncio.to_thread(self.similarity_search, query, user_id, top_k, document_ids)
 
 rag_service = RAGService()

@@ -1,4 +1,4 @@
-import React, { useRef, useState, useMemo, useEffect } from "react";
+import React, { useRef, useState, useMemo, useEffect, useCallback } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Sphere, MeshDistortMaterial, Float } from "@react-three/drei";
 import * as THREE from "three";
@@ -127,14 +127,13 @@ const FloatingAICompanion = () => {
   
   const synth = window.speechSynthesis;
 
-  const speak = (text) => {
+  const speak = useCallback((text) => {
     if (!voiceEnabled || !synth) return;
     synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.rate = 0.95;
     utterance.pitch = 1.1;
     
-    // Attempt to pick an English voice
     const voices = synth.getVoices();
     const englishVoice = voices.find(v => v.lang.includes('en'));
     if (englishVoice) utterance.voice = englishVoice;
@@ -143,14 +142,16 @@ const FloatingAICompanion = () => {
       setIsSpeaking(true);
       setSpokenText(text);
     };
-    utterance.onend = () => {
+    const finishSpeech = () => {
       setIsSpeaking(false);
       setTimeout(() => setSpokenText(""), 2000);
     };
+    utterance.onend = finishSpeech;
+    utterance.onerror = finishSpeech;
     synth.speak(utterance);
-  };
+  }, [voiceEnabled, synth]);
 
-  const handleInteraction = () => {
+  const handleInteraction = useCallback(() => {
     if (!hasGreeted && voiceEnabled && synth) {
       setHasGreeted(true);
       sessionStorage.setItem("learnflow_greeted", "true");
@@ -164,15 +165,14 @@ const FloatingAICompanion = () => {
       const userName = typeof rawName === "string" && rawName.trim() ? rawName.trim().split(/\s+/)[0] : "Scholar";
       speak(`${timeGreeting}, ${userName}! I am LearnFlow, your AI study companion. Ready to level up your knowledge today?`);
     }
-  };
+  }, [hasGreeted, voiceEnabled, synth, user, speak]);
 
   useEffect(() => {
-    // Try to auto-greet on mount. May be blocked by browser autoplay policies.
     const t = setTimeout(() => {
        handleInteraction();
     }, 1500);
     return () => clearTimeout(t);
-  }, [user, voiceEnabled]);
+  }, [handleInteraction]);
 
   const handleMouseMove = (e) => {
     setMousePos({ x: e.clientX, y: e.clientY });
@@ -180,13 +180,14 @@ const FloatingAICompanion = () => {
 
   useEffect(() => {
     window.addEventListener("mousemove", handleMouseMove);
-    // Also attach interaction listener for first click to trigger speech if autoplay failed
-    window.addEventListener("click", handleInteraction, { once: true });
+    if (!hasGreeted) {
+      window.addEventListener("click", handleInteraction, { once: true });
+    }
     return () => {
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("click", handleInteraction);
     };
-  }, [hasGreeted, voiceEnabled, user]);
+  }, [hasGreeted, handleInteraction]);
 
   return (
     <div className="fixed bottom-6 left-6 z-50 flex flex-col items-start gap-4">
@@ -253,7 +254,10 @@ const FloatingAICompanion = () => {
         {/* Voice Toggle */}
         <button
           onClick={() => {
-            if (isSpeaking) synth?.cancel();
+            if (isSpeaking) {
+              synth?.cancel();
+              setIsSpeaking(false);
+            }
             setVoiceEnabled(!voiceEnabled);
           }}
           className={cn(

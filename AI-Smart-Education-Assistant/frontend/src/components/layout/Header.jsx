@@ -13,7 +13,6 @@ import {
   UserCircle,
   Settings as SettingsIcon,
   LogOut,
-  BookOpen,
   Volume2,
   VolumeX,
   Flame,
@@ -27,14 +26,15 @@ import { Button } from "@/components/ui/Button";
 import { NotificationCenter, NotificationBell } from "./NotificationCenter";
 import { cn, getInitials } from "@/utils/format";
 import { CompactLogo } from "@/components/ui/CompactLogo";
+import { analyticsService, notificationService } from "@/services";
+import { storage } from "@/utils/storage";
+
 export const Header = ({ onToggleSidebar }) => {
   const { theme, toggleTheme } = useTheme();
   const { user, logout } = useAuth();
   const {
     internetStatus,
     aiStatus,
-    currentSubject,
-    setCurrentSubject,
     openGlobalSearch,
   } = useApp();
   const isMobile = useIsMobile();
@@ -45,37 +45,51 @@ export const Header = ({ onToggleSidebar }) => {
   const [subjectOpen, setSubjectOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [hasNewUnread, setHasNewUnread] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [streakDays, setStreakDays] = useState(0);
+  const [soundEnabled, setSoundEnabled] = useState(() =>
+    storage.get("edumind_sound_enabled", true),
+  );
 
   const notifTriggerRef = useRef(null);
   const profileRef = useRef(null);
   const subjectRef = useRef(null);
 
   useEffect(() => {
-    const updateCount = () => {
+    let active = true;
+    const fetchCounts = async () => {
       try {
-        const stored = localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS);
-        if (stored) {
-          const notifs = JSON.parse(stored);
-          setUnreadCount(
-            Array.isArray(notifs) ? notifs.filter((n) => !n.read).length : 0,
-          );
+        const res = await notificationService.getCountUnread();
+        if (active && res?.data?.unread_count !== undefined) {
+          setUnreadCount(Number(res.data.unread_count));
         }
       } catch {
-        // ignore
+        // ignore transient errors
       }
     };
-    updateCount();
-    const interval = setInterval(updateCount, 1500);
-    const handler = (e) => {
-      if (e.key === STORAGE_KEYS.NOTIFICATIONS) updateCount();
-    };
-    window.addEventListener("storage", handler);
+    fetchCounts();
+    analyticsService.getOverview()
+      .then((res) => {
+        if (active && res?.data?.learning_streak !== undefined) {
+          setStreakDays(Number(res.data.learning_streak));
+        }
+      })
+      .catch(() => {});
+
+    const onNotifUpdated = () => fetchCounts();
+    window.addEventListener("notifications-updated", onNotifUpdated);
     return () => {
-      clearInterval(interval);
-      window.removeEventListener("storage", handler);
+      active = false;
+      window.removeEventListener("notifications-updated", onNotifUpdated);
     };
   }, []);
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      storage.set("edumind_sound_enabled", next);
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (notifOpen) setHasNewUnread(false);
@@ -146,7 +160,7 @@ export const Header = ({ onToggleSidebar }) => {
           {/* Flame Streak Counter */}
           <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-flame-500/10 border border-flame-500/20 text-flame-600 dark:text-flame-400 font-semibold text-sm mr-2 shadow-[inset_0_0_10px_rgba(245,158,11,0.1)]">
             <Flame className="w-4 h-4 animate-flame-flicker" />
-            <span>7 Day Streak</span>
+            <span>{streakDays} Day Streak</span>
           </div>
             <span
               className={cn(
@@ -205,7 +219,7 @@ export const Header = ({ onToggleSidebar }) => {
 
           <button
             type="button"
-            onClick={() => setSoundEnabled(!soundEnabled)}
+            onClick={toggleSound}
             className="btn-ghost h-10 w-10 text-slate-500 hover:text-electric-500 dark:text-slate-400 dark:hover:text-electric-400 transition-colors"
             aria-label={soundEnabled ? "Mute sounds" : "Enable sounds"}
           >

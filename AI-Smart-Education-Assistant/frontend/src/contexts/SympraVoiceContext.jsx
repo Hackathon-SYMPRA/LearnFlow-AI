@@ -1,12 +1,16 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { API_BASE_URL } from '@/constants';
-import 'regenerator-runtime/runtime';
-import { toast } from 'sonner';
+import { aiService } from '@/services';
 
-const SympraVoiceContext = createContext();
+const SympraVoiceContext = createContext(undefined);
 
-export const useSympraVoice = () => useContext(SympraVoiceContext);
+export const useSympraVoice = () => {
+  const context = useContext(SympraVoiceContext);
+  if (!context) {
+    throw new Error('useSympraVoice must be used within a SympraVoiceProvider');
+  }
+  return context;
+};
 
 export const SympraVoiceProvider = ({ children }) => {
   const [transcript, setTranscript] = useState('');
@@ -16,7 +20,7 @@ export const SympraVoiceProvider = ({ children }) => {
 
   const [agentState, setAgentState] = useState('idle'); // idle, listening, processing, speaking
   const [currentTask, setCurrentTask] = useState(null); // The intent data sent to pages
-  const [isAssistantActive, setIsAssistantActive] = useState(false); // Start false to comply with browser policies
+  const [isAssistantActive, setIsAssistantActive] = useState(false);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -29,6 +33,14 @@ export const SympraVoiceProvider = ({ children }) => {
   useEffect(() => {
     isAssistantActiveRef.current = isAssistantActive;
   }, [isAssistantActive]);
+
+  useEffect(() => {
+    return () => {
+      if (silenceTimer.current) {
+        clearTimeout(silenceTimer.current);
+      }
+    };
+  }, []);
 
   const resetTranscript = useCallback(() => {
     setTranscript('');
@@ -55,17 +67,17 @@ export const SympraVoiceProvider = ({ children }) => {
     recognition.onresult = (event) => {
       let finalStr = '';
       let interimStr = '';
-      for (let i = 0; i < event.results.length; i++) {
+      const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0;
+      for (let i = startIdx; i < event.results.length; i++) {
         if (event.results[i].isFinal) {
-          finalStr += event.results[i][0].transcript;
+          finalStr += event.results[i][0].transcript + ' ';
         } else {
-          interimStr += event.results[i][0].transcript;
+          interimStr += event.results[i][0].transcript + ' ';
         }
       }
-      // If there's final string, use it. Otherwise show interim.
-      const currentTranscript = finalStr || interimStr;
+      const currentTranscript = (finalStr || interimStr).trim();
       if (currentTranscript) {
-        setTranscript(currentTranscript.trim());
+        setTranscript(currentTranscript);
       }
     };
 
@@ -79,7 +91,6 @@ export const SympraVoiceProvider = ({ children }) => {
 
     recognition.onend = () => {
       setListening(false);
-      // Robust auto-restart logic if it stopped but should be active (and not muted by TTS)
       if (isAssistantActiveRef.current && !isSpeakingRef.current) {
         try {
           recognition.start();
@@ -93,31 +104,36 @@ export const SympraVoiceProvider = ({ children }) => {
 
     return () => {
       if (recognitionRef.current) {
-        recognitionRef.current.stop();
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
       }
     };
   }, []);
 
-  // Clean text from markdown symbols so speech synth doesn't say "asterisk"
   const cleanMarkdownForSpeech = (text) => {
     if (!text) return "";
     return text.replace(/[*_~`#]/g, '').trim();
   };
 
-  // Function to make the AI speak
-  const speak = useCallback((text, lang = 'en-US') => {
+  const speak = useCallback((text) => {
     return new Promise((resolve) => {
-      // Physically stop the microphone to prevent echo and flush the buffer!
       isSpeakingRef.current = true;
       if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch(e) {}
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore if recognition is not active
+        }
       }
 
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
         const cleanText = cleanMarkdownForSpeech(text);
         const utterance = new SpeechSynthesisUtterance(cleanText);
-        let targetLang = 'en-US';
+        const targetLang = 'en-US';
         utterance.lang = targetLang;
 
         const voices = window.speechSynthesis.getVoices();
@@ -132,73 +148,37 @@ export const SympraVoiceProvider = ({ children }) => {
           }
         }
 
-        utterance.onend = () => {
+        const finish = () => {
           isSpeakingRef.current = false;
           if (isAssistantActiveRef.current && recognitionRef.current) {
-            try { recognitionRef.current.start(); } catch(e) {}
+            try {
+              recognitionRef.current.start();
+            } catch {
+              // ignore if already listening
+            }
           }
           resolve();
         };
-        
-        utterance.onerror = () => {
-          isSpeakingRef.current = false;
-          if (isAssistantActiveRef.current && recognitionRef.current) {
-            try { recognitionRef.current.start(); } catch(e) {}
-          }
-          resolve();
-        };
-        
+
+        utterance.onend = finish;
+        utterance.onerror = finish;
         window.speechSynthesis.speak(utterance);
       } else {
         isSpeakingRef.current = false;
         if (isAssistantActiveRef.current && recognitionRef.current) {
-          try { recognitionRef.current.start(); } catch(e) {}
+          try {
+            recognitionRef.current.start();
+          } catch {
+            // ignore if already listening
+          }
         }
-        resolve(); // Fallback if no TTS
+        resolve();
       }
     });
   }, []);
 
-  // Process the command by calling the backend
-  const processCommand = async (commandText) => {
-    setAgentState('processing');
-    try {
-      let tokenStr = localStorage.getItem('edumind_token');
-      const token = tokenStr ? tokenStr.replace(/^"|"$/g, '') : null;
-
-      const response = await fetch(`${API_BASE_URL}/ai/agent/intent`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          ...(token && { 'Authorization': `Bearer ${token}` })
-        },
-        body: JSON.stringify({
-          transcript: commandText,
-          current_page: location.pathname
-        })
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        const intentData = data.data; 
-
-        setAgentState('speaking');
-        await speak(intentData.speech_reply, 'en-US');
-        handleIntentExecution(intentData);
-      } else {
-        setAgentState('speaking');
-        await speak("I'm sorry, I encountered an error connecting to my server.");
-        setAgentState('idle');
-      }
-    } catch (error) {
-      setAgentState('speaking');
-      await speak("Sorry, something went wrong with the network.");
-      setAgentState('idle');
-    }
-  };
-
-  const handleIntentExecution = (intentData) => {
-    const { intent, parameters } = intentData;
+  const handleIntentExecution = useCallback((intentData) => {
+    const { intent } = intentData;
     setCurrentTask(intentData);
 
     switch (intent) {
@@ -211,14 +191,37 @@ export const SympraVoiceProvider = ({ children }) => {
       default: break;
     }
     resetTranscript();
-    setAgentState('listening');
-  };
+    wakeWordDetectedRef.current = false;
+    setAgentState('idle');
+  }, [navigate, resetTranscript]);
+
+  const processCommand = useCallback(async (commandText) => {
+    setAgentState('processing');
+    try {
+      const res = await aiService.parseVoiceIntent(commandText, location.pathname);
+      const intentData = res?.data;
+      if (intentData) {
+        setAgentState('speaking');
+        await speak(intentData.speech_reply || 'Processing your request.');
+        handleIntentExecution(intentData);
+      } else {
+        setAgentState('speaking');
+        await speak("I'm sorry, I couldn't understand that.");
+        wakeWordDetectedRef.current = false;
+        setAgentState('idle');
+      }
+    } catch {
+      setAgentState('speaking');
+      await speak("Sorry, I encountered an error connecting to my server.");
+      wakeWordDetectedRef.current = false;
+      setAgentState('idle');
+    }
+  }, [location.pathname, speak, handleIntentExecution]);
 
   const completeTask = useCallback(() => {
     setCurrentTask(null);
   }, []);
 
-  // Monitor transcript for Wake Word and Commands
   useEffect(() => {
     if (!transcript) return;
     const lowerTranscript = transcript.toLowerCase();
@@ -240,13 +243,18 @@ export const SympraVoiceProvider = ({ children }) => {
     const deactivateWords = ['deactivate', 'stop listening', 'stop sympra', 'sympra stop', 'simpra stop', 'ok stop', 'band kara', 'band ho', 'close sympra'];
     if (deactivateWords.some(w => lowerTranscript.includes(w))) {
       if (silenceTimer.current) clearTimeout(silenceTimer.current);
+      wakeWordDetectedRef.current = false;
       setIsAssistantActive(false);
       setAgentState('idle');
       if (recognitionRef.current) {
-        try { recognitionRef.current.stop(); } catch(e) {}
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore if recognition is not active
+        }
       }
       resetTranscript();
-      speak("Assistant deactivated.", "en-US");
+      speak("Assistant deactivated.");
       return;
     }
 
@@ -286,7 +294,7 @@ export const SympraVoiceProvider = ({ children }) => {
         }
       }, 1500);
     }
-  }, [transcript, agentState, resetTranscript, speak]);
+  }, [transcript, agentState, resetTranscript, speak, processCommand]);
 
   // Synchronous activation for strict browser policies
   const activateAssistant = useCallback(() => {

@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import pdfplumber
@@ -28,32 +29,27 @@ class DocumentProcessor:
             
         return self.clean_text(raw_text)
 
+    async def extract_text_async(self, file_path: str, file_type: str) -> str:
+        return await asyncio.to_thread(self.extract_text, file_path, file_type)
+
     def clean_text(self, text: str) -> str:
         """
         Cleans the extracted text by removing extra spaces, blank lines,
         and unsupported symbols while trying to preserve useful formatting.
         """
-        # Remove null characters
+        if not text:
+            return ""
         text = text.replace('\x00', '')
-        
-        # Normalize multiple spaces to a single space
         text = re.sub(r'[ \t]+', ' ', text)
-        
-        # Remove consecutive blank lines
         text = re.sub(r'\n\s*\n', '\n\n', text)
-        
-        # Basic strip
-        text = text.strip()
-        
-        return text
+        return text.strip()
 
     def _extract_from_image(self, file_path: str) -> str:
         if not OCR_AVAILABLE:
             raise RuntimeError("OCR is not available. Please install pytesseract and Pillow.")
         try:
-            image = Image.open(file_path)
-            text = pytesseract.image_to_string(image)
-            return text
+            with Image.open(file_path) as image:
+                return pytesseract.image_to_string(image)
         except Exception as e:
             raise RuntimeError(f"Error processing Image OCR: {str(e)}")
             
@@ -65,25 +61,41 @@ class DocumentProcessor:
                     extracted = page.extract_text()
                     if extracted:
                         text += extracted + "\n"
+                    elif OCR_AVAILABLE:
+                        try:
+                            page_img = page.to_image(resolution=200).original
+                            ocr_text = pytesseract.image_to_string(page_img)
+                            if ocr_text:
+                                text += ocr_text + "\n"
+                        except Exception:
+                            pass
         except Exception as e:
             raise RuntimeError(f"Error processing PDF: {str(e)}")
         return text
         
     def _extract_from_docx(self, file_path: str) -> str:
-        text = ""
+        parts = []
         try:
             doc = Document(file_path)
             for para in doc.paragraphs:
-                text += para.text + "\n"
+                if para.text:
+                    parts.append(para.text)
+            for table in doc.tables:
+                for row in table.rows:
+                    row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+                    if row_text:
+                        parts.append(row_text)
         except Exception as e:
             raise RuntimeError(f"Error processing DOCX: {str(e)}")
-        return text
+        return "\n".join(parts)
         
     def _extract_from_txt(self, file_path: str) -> str:
-        try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                return f.read()
-        except Exception as e:
-            raise RuntimeError(f"Error processing TXT: {str(e)}")
+        for encoding in ("utf-8", "utf-8-sig", "cp1252", "latin-1"):
+            try:
+                with open(file_path, "r", encoding=encoding) as f:
+                    return f.read()
+            except UnicodeDecodeError:
+                continue
+        raise RuntimeError("Error processing TXT: unable to decode file encoding")
 
 document_processor = DocumentProcessor()

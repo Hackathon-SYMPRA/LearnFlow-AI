@@ -52,79 +52,6 @@ import {
 import { Progress } from "@/components/ui/Progress";
 import { cn, generateId, formatDate, formatDuration } from "@/utils/format";
 
-const MOCK_DOCUMENTS = [
-  {
-    id: "doc-1",
-    name: "Calculus_Chapter5_Integration.pdf",
-    subject: "Mathematics",
-    pages: 42,
-    type: "pdf",
-  },
-  {
-    id: "doc-2",
-    name: "Algebra_Linear_Transformations.docx",
-    subject: "Mathematics",
-    pages: 28,
-    type: "doc",
-  },
-  {
-    id: "doc-3",
-    name: "Physics_Mechanics_Waves.pdf",
-    subject: "Physics",
-    pages: 56,
-    type: "pdf",
-  },
-  {
-    id: "doc-4",
-    name: "Electromagnetism_Notes.pdf",
-    subject: "Physics",
-    pages: 38,
-    type: "pdf",
-  },
-  {
-    id: "doc-5",
-    name: "Organic_Chemistry_Reactions.pdf",
-    subject: "Chemistry",
-    pages: 64,
-    type: "pdf",
-  },
-  {
-    id: "doc-6",
-    name: "Periodic_Table_Trends.docx",
-    subject: "Chemistry",
-    pages: 19,
-    type: "doc",
-  },
-  {
-    id: "doc-7",
-    name: "Cell_Biology_Mitosis.pdf",
-    subject: "Biology",
-    pages: 33,
-    type: "pdf",
-  },
-  {
-    id: "doc-8",
-    name: "Data_Structures_Algorithms.pdf",
-    subject: "Computer Science",
-    pages: 88,
-    type: "pdf",
-  },
-  {
-    id: "doc-9",
-    name: "World_War_II_History.pdf",
-    subject: "History",
-    pages: 51,
-    type: "pdf",
-  },
-  {
-    id: "doc-10",
-    name: "Macroeconomics_Keynes.docx",
-    subject: "Economics",
-    pages: 24,
-    type: "doc",
-  },
-];
-
 const TOPIC_SUGGESTIONS = {
   Mathematics: [
     "Integration Techniques",
@@ -178,41 +105,6 @@ const TOPIC_SUGGESTIONS = {
   ],
 };
 
-const RECENT_QUIZZES = [
-  {
-    id: "rq-1",
-    subject: "Mathematics",
-    score: 82,
-    questionsCount: 20,
-    date: new Date(Date.now() - 86400000).toISOString(),
-    title: "Calculus Chapter 5 Quiz",
-  },
-  {
-    id: "rq-2",
-    subject: "Physics",
-    score: 74,
-    questionsCount: 15,
-    date: new Date(Date.now() - 86400000 * 2).toISOString(),
-    title: "Mechanics Review",
-  },
-  {
-    id: "rq-3",
-    subject: "Chemistry",
-    score: 91,
-    questionsCount: 25,
-    date: new Date(Date.now() - 86400000 * 4).toISOString(),
-    title: "Organic Reactions",
-  },
-  {
-    id: "rq-4",
-    subject: "Computer Science",
-    score: 66,
-    questionsCount: 30,
-    date: new Date(Date.now() - 86400000 * 7).toISOString(),
-    title: "Data Structures",
-  },
-];
-
 const QUESTION_LETTERS = ["A", "B", "C", "D"];
 
 const ProcessingStepper = ({ steps }) => (
@@ -247,76 +139,6 @@ const ProcessingStepper = ({ steps }) => (
     ))}
   </div>
 );
-
-const generateMockQuestions = (config) => {
-  const questions = [];
-  const types = config.questionTypes;
-
-  for (let i = 0; i < config.questionCount; i++) {
-    const type = types[i % types.length];
-    const qId = generateId();
-
-    let question;
-
-    if (type === "mcq") {
-      question = {
-        id: qId,
-        type: "mcq",
-        question: `Which of the following best describes the core concept of ${config.topic} question ${i + 1}?`,
-        options: [
-          `Primary definition and characteristic properties of the topic`,
-          `Secondary interpretation used in advanced applications`,
-          `Common misconception students encounter when learning this material`,
-          `Unrelated distractor statement that sounds plausible`,
-        ],
-        correctAnswer: 0,
-        explanation: `Option A is correct because the fundamental concept of ${config.topic} centers on definition and properties. The other options describe secondary aspects, common misunderstandings, or unrelated material that may seem correct at first glance.`,
-        sourceDoc: MOCK_DOCUMENTS[i % MOCK_DOCUMENTS.length].name,
-        topic: config.topic,
-        difficulty: config.difficulty,
-        hasImage: i % 7 === 0,
-      };
-    } else if (type === "true-false") {
-      question = {
-        id: qId,
-        type: "true-false",
-        question: `True or False: The fundamental principles of ${config.topic} are directly applicable to the scenario described in your study materials.`,
-        correctAnswer: i % 2 === 0,
-        explanation: `This statement is ${i % 2 === 0 ? "TRUE" : "FALSE"}. The ${config.topic} framework was designed with these specific applications in mind according to the referenced source material.`,
-        sourceDoc: MOCK_DOCUMENTS[(i + 2) % MOCK_DOCUMENTS.length].name,
-        topic: config.topic,
-        difficulty: config.difficulty,
-      };
-    } else if (type === "fill-blanks") {
-      question = {
-        id: qId,
-        type: "fill-blanks",
-        question: `The process of ___ involves ___ and ___ to achieve the desired outcome in ${config.topic}.`,
-        blanks: ["concept1", "concept2", "concept3"],
-        correctAnswer: ["analysis", "evaluation", "synthesis"],
-        explanation: `The three key steps are analysis (breaking down the problem), evaluation (assessing options), and synthesis (combining insights). Together they form a complete framework for approaching ${config.topic}.`,
-        sourceDoc: MOCK_DOCUMENTS[(i + 3) % MOCK_DOCUMENTS.length].name,
-        topic: config.topic,
-        difficulty: config.difficulty,
-      };
-    } else {
-      question = {
-        id: qId,
-        type: "short-answer",
-        question: `In your own words, explain the core principles of ${config.topic} and provide one practical example of how these principles apply in a real-world context.`,
-        correctAnswer: `Core principles involve systematic approach, critical analysis, and iterative refinement. A practical example includes applying these steps to solve complex problems methodically while tracking progress at each stage.`,
-        explanation: `Strong answers should: (1) Clearly state the 2-3 foundational principles, (2) Connect them to the underlying theory, (3) Provide a concrete, specific example rather than a vague one, (4) Show how the example illustrates each principle in action.`,
-        sourceDoc: MOCK_DOCUMENTS[(i + 4) % MOCK_DOCUMENTS.length].name,
-        topic: config.topic,
-        difficulty: config.difficulty,
-      };
-    }
-
-    questions.push(question);
-  }
-
-  return questions;
-};
 
 const formatTime = (seconds) => {
   const mins = Math.floor(seconds / 60);
@@ -368,31 +190,59 @@ export const QuizPage = () => {
     { label: "Finalizing quiz", done: false },
   ]);
   const [documents, setDocuments] = useState([]);
+  const [recentQuizzes, setRecentQuizzes] = useState([]);
+  const [currentQuizId, setCurrentQuizId] = useState(null);
   const [searchedDoc, setSearchedDoc] = useState("");
   const [isDocumentsLoaded, setIsDocumentsLoaded] = useState(false);
   const { currentTask, completeTask, speak } = useSympraVoice();
   const taskHandledRef = React.useRef(null);
+  const runGenerationStepsRef = React.useRef(null);
+  const handleFinishQuizRef = React.useRef(null);
+
+  const loadRecentQuizzes = React.useCallback(async () => {
+    try {
+      const res = await quizService.list();
+      const raw = res?.data?.data ?? res?.data ?? res;
+      if (Array.isArray(raw)) {
+        setRecentQuizzes(
+          raw.slice(0, 8).map((q) => ({
+            id: q.id || q._id,
+            subject: q.subject || q.topic || "General",
+            score: Math.round(Number(q.score ?? q.percentage ?? 0)),
+            questionsCount: Array.isArray(q.questions) ? q.questions.length : Number(q.question_count ?? 0),
+            date: q.created_at || q.updated_at || new Date().toISOString(),
+            title: q.title || q.topic || "Quiz Session",
+            questions: Array.isArray(q.questions) ? q.questions : [],
+          })),
+        );
+      }
+    } catch {
+      // ignore initial recent quiz list error
+    }
+  }, []);
 
   useEffect(() => {
     const fetchDocs = async () => {
       try {
         const res = await documentService.list();
-        const mappedDocs = (res.data || []).map(doc => ({
-          id: doc.id,
+        const raw = res?.data?.data ?? res?.data ?? [];
+        const mappedDocs = (Array.isArray(raw) ? raw : []).map((doc) => ({
+          id: doc.id || doc._id,
           name: doc.original_name || doc.file_name || "Unknown Document",
           subject: doc.subject_id || "General",
           pages: doc.total_pages || 1,
-          type: doc.file_type || "pdf"
+          type: doc.file_type || "pdf",
         }));
         setDocuments(mappedDocs);
-        setIsDocumentsLoaded(true);
-      } catch (err) {
+      } catch {
         toast.error("Failed to load documents");
+      } finally {
         setIsDocumentsLoaded(true);
       }
     };
     fetchDocs();
-  }, []);
+    loadRecentQuizzes();
+  }, [loadRecentQuizzes]);
 
   const filteredDocs = useMemo(
     () =>
@@ -409,19 +259,19 @@ export const QuizPage = () => {
       toast.error("Please select at least one document.");
       return;
     }
-    
+
     setIsGenerating(true);
     setProcessingSteps((prev) => prev.map((s) => ({ ...s, done: false })));
+    let timer = null;
 
     try {
-      // Simulate progress for UI
-      const timer = setInterval(() => {
+      timer = setInterval(() => {
         setProcessingSteps((prev) => {
           const nextIdx = prev.findIndex((s) => !s.done);
           if (nextIdx !== -1 && nextIdx < prev.length - 1) {
-            const newSteps = [...prev];
-            newSteps[nextIdx].done = true;
-            return newSteps;
+            return prev.map((step, i) =>
+              i === nextIdx ? { ...step, done: true } : step,
+            );
           }
           return prev;
         });
@@ -431,40 +281,51 @@ export const QuizPage = () => {
         difficulty: config.difficulty,
         num_questions: config.questionCount,
         topic: config.topic,
+        subject: config.subject,
+        title: config.topic || config.subject || "Practice Quiz",
       });
-      
+
       clearInterval(timer);
+      timer = null;
       setProcessingSteps((prev) => prev.map((s) => ({ ...s, done: true })));
 
-      let rawQs = res.data?.questions || res.data?.quiz || res.data || [];
+      const quizId =
+        res?.data?.quiz_id || res?.quiz_id || res?.data?.id || res?.id || null;
+      setCurrentQuizId(quizId);
+
+      let rawQs = res?.data?.questions || res?.data?.quiz || res?.data || [];
       if (typeof rawQs === "string") {
         try {
-          rawQs = JSON.parse(rawQs.replace(/```(?:json)?\s*([\s\S]*?)\s*```/g, "$1"));
+          rawQs = JSON.parse(
+            rawQs.replace(/```(?:json)?\s*([\s\S]*?)\s*```/g, "$1"),
+          );
           if (rawQs.quiz) rawQs = rawQs.quiz;
           if (rawQs.questions) rawQs = rawQs.questions;
-        } catch (e) {
-          console.warn("Failed to parse string quiz data", e);
+        } catch {
+          // handled below
         }
       }
 
-      if (!Array.isArray(rawQs) && typeof rawQs === "object") {
+      if (!Array.isArray(rawQs) && typeof rawQs === "object" && rawQs !== null) {
         rawQs = rawQs.questions || rawQs.quiz || Object.values(rawQs);
       }
-      
+
       if (!Array.isArray(rawQs)) {
         throw new Error("Invalid response format from server");
       }
-      
+
       const generatedQs = rawQs.map((q, idx) => {
         let opts = ["Option A", "Option B", "Option C", "Option D"];
         if (Array.isArray(q.options) && q.options.length > 0) {
-          opts = q.options.map(o => String(o));
+          opts = q.options.map((o) => String(o));
         } else if (q.options && typeof q.options === "object") {
-          opts = Object.values(q.options).map(o => String(o));
+          opts = Object.values(q.options).map((o) => String(o));
         }
 
         while (opts.length < 4) {
-          opts.push(`Option ${QUESTION_LETTERS[opts.length] || opts.length + 1}`);
+          opts.push(
+            `Option ${QUESTION_LETTERS[opts.length] || opts.length + 1}`,
+          );
         }
 
         let correctIdx = 0;
@@ -479,29 +340,36 @@ export const QuizPage = () => {
           } else if (["A", "B", "C", "D"].includes(ansStr.toUpperCase())) {
             correctIdx = ["A", "B", "C", "D"].indexOf(ansStr.toUpperCase());
           } else {
-            const foundIdx = opts.findIndex(o => o.toLowerCase().trim() === ansStr.toLowerCase());
+            const foundIdx = opts.findIndex(
+              (o) => o.toLowerCase().trim() === ansStr.toLowerCase(),
+            );
             if (foundIdx !== -1) {
               correctIdx = foundIdx;
             } else {
-              const partialIdx = opts.findIndex(o => o.toLowerCase().includes(ansStr.toLowerCase()) || ansStr.toLowerCase().includes(o.toLowerCase()));
+              const partialIdx = opts.findIndex(
+                (o) =>
+                  o.toLowerCase().includes(ansStr.toLowerCase()) ||
+                  ansStr.toLowerCase().includes(o.toLowerCase()),
+              );
               if (partialIdx !== -1) correctIdx = partialIdx;
             }
           }
         }
 
         return {
-          id: generateId(),
+          id: q.id || generateId(),
           type: q.type || "mcq",
           question: q.question || `Question ${idx + 1}`,
           options: opts.slice(0, 4),
           correctAnswer: Math.min(Math.max(0, correctIdx), 3),
-          explanation: q.explanation || "Detailed explanation for the correct answer.",
+          explanation:
+            q.explanation || "Detailed explanation for the correct answer.",
           sourceDoc: "Study Document",
           topic: q.topic || config.topic || "General",
           difficulty: config.difficulty || "medium",
         };
       });
-      
+
       if (generatedQs.length === 0) {
         throw new Error("No questions could be generated");
       }
@@ -511,8 +379,8 @@ export const QuizPage = () => {
       setFlagged(new Set());
       setBookmarked(new Set());
       setCurrentQ(0);
-      setExamMode(config.examMode);
-      
+      setExamMode(Boolean(config.examMode));
+
       if (config.examMode && config.examDuration) {
         const secs = config.examDuration * 60;
         setTimeLeft(secs);
@@ -521,205 +389,32 @@ export const QuizPage = () => {
         setTotalTime(0);
         setTimeLeft(0);
       }
-      
-      setIsGenerating(false);
+
       setState("quiz");
+      loadRecentQuizzes();
       toast.success("Quiz generated successfully!");
-      if (currentTask && currentTask.intent === 'GENERATE_QUIZ') {
+      if (currentTask && currentTask.intent === "GENERATE_QUIZ") {
         speak("Your quiz is ready. Good luck!");
       }
     } catch (err) {
-      console.warn("Quiz generation fallback triggered:", err);
-      
-      const docObj = documents.find(d => config.documentIds?.includes(d.id || d._id));
-      const docName = docObj?.name || docObj?.original_name || config.topic || "Study Material";
-      const topicName = config.topic || docName.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-
-      const isOS = /operating|os|system/i.test(topicName);
-      const isNet = /network|cn|tcp/i.test(topicName);
-
-      const fallbackQs = isOS ? [
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `What is the primary role of the CPU Scheduler in ${topicName}?`,
-          options: ["Select ready process from queue for execution", "Format secondary storage drives", "Manage network socket connections", "Encrypt user passwords"],
-          correctAnswer: 0,
-          explanation: "CPU Schedulers allocate processor time to processes in the ready queue using algorithms like FCFS, SJF, and Round Robin.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `Which of the following is NOT one of the 4 necessary conditions for Deadlock in ${topicName}?`,
-          options: ["Preemptive Resource Allocation", "Mutual Exclusion", "Hold and Wait", "Circular Wait"],
-          correctAnswer: 0,
-          explanation: "Deadlocks require NO Preemption (resources cannot be forcibly taken). Preemption helps prevent deadlocks.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `In memory management, what advantage does Paging provide over Contiguous Allocation?`,
-          options: ["Eliminates external memory fragmentation", "Removes the need for RAM", "Speeds up physical disk spin rate", "Guarantees 100% CPU utilization"],
-          correctAnswer: 0,
-          explanation: "Paging divides memory into fixed-size frames, allowing process physical address space to be noncontiguous.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `What occurs during a Page Fault in Virtual Memory systems?`,
-          options: ["OS fetches missing memory page from disk into RAM", "Computer reboots immediately", "Process is permanently deleted", "CPU speed is halved"],
-          correctAnswer: 0,
-          explanation: "When a process references a page not currently in physical memory, a page fault trap triggers the OS to swap it in from disk.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `What mechanism is used to enforce mutual exclusion in Critical Section problem solving?`,
-          options: ["Semaphores / Mutex locks", "Disk Partitioning", "Network Gateway Routing", "Byte Compaction"],
-          correctAnswer: 0,
-          explanation: "Semaphores provide atomic wait() and signal() operations to prevent concurrent process race conditions.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        }
-      ] : isNet ? [
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `Which layer in the standard OSI model is responsible for end-to-end communication reliability in ${topicName}?`,
-          options: ["Transport Layer (TCP/UDP)", "Physical Layer", "Data Link Layer", "Session Layer"],
-          correctAnswer: 0,
-          explanation: "The Transport Layer provides connection reliability, flow control, and multiplexing.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `What is the primary objective of IP routing protocols in ${topicName}?`,
-          options: ["Determine optimal path from source to destination", "Encrypt raw payloads", "Clear MAC tables", "Compress byte streams"],
-          correctAnswer: 0,
-          explanation: "Routing protocols select optimal paths across interconnected networks.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `Which protocol assigns dynamic IP addresses to devices on a network?`,
-          options: ["DHCP (Dynamic Host Configuration Protocol)", "DNS", "HTTP", "ARP"],
-          correctAnswer: 0,
-          explanation: "DHCP automatically configures IP addresses and network parameters.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `What IP header field prevents infinite packet looping in routers?`,
-          options: ["Time To Live (TTL)", "MAC Filter", "Checksum", "Port Forwarding"],
-          correctAnswer: 0,
-          explanation: "Routers decrement TTL by 1. When TTL reaches 0, the packet is dropped.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `What main advantage does IPv6 offer over IPv4?`,
-          options: ["128-bit address space eliminating address exhaustion", "Faster copper transmission", "No network cards required", "Wireless power supply"],
-          correctAnswer: 0,
-          explanation: "IPv6 provides a 128-bit address structure to solve IPv4 depletion.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        }
-      ] : [
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `What is the primary objective of studying ${topicName}?`,
-          options: ["Master core theoretical principles and practical application", "Delete temporary memory", "Bypass security checks", "Shutdown background tasks"],
-          correctAnswer: 0,
-          explanation: `Studying ${topicName} provides foundational knowledge to solve domain-specific problems.`,
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `Which approach is most effective for analyzing complex workflows in ${topicName}?`,
-          options: ["Decompose system into modular components", "Ignore boundary conditions", "Random parameter assignment", "Skip verification tests"],
-          correctAnswer: 0,
-          explanation: "Modular decomposition simplifies analysis and isolated testing of complex systems.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `Why are standard protocols and conventions essential in ${topicName}?`,
-          options: ["Ensure interoperability and consistent performance", "Increase physical weight", "Limit user access", "Prevent software updates"],
-          correctAnswer: 0,
-          explanation: "Standards ensure seamless integration and reliable communication across heterogeneous modules.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `What is the recommended methodology when encountering boundary conditions in ${topicName}?`,
-          options: ["Verify state transitions against baseline rules", "Force immediate system reset", "Discard input values", "Ignore error logs"],
-          correctAnswer: 0,
-          explanation: "Boundary cases must be checked against formal rules to guarantee stability.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        },
-        {
-          id: generateId(),
-          type: "mcq",
-          question: `In modern ${topicName} implementation, what key trade-off must engineers evaluate?`,
-          options: ["Performance vs Resource Efficiency", "Screen color vs Cable length", "Keyboard layout vs Font size", "Audio volume vs Desk height"],
-          correctAnswer: 0,
-          explanation: "Engineering design requires balancing execution speed against memory and computational overhead.",
-          topic: topicName,
-          difficulty: config.difficulty || "medium"
-        }
-      ];
-      setQuestions(fallbackQs);
-      setAnswers({});
-      setFlagged(new Set());
-      setBookmarked(new Set());
-      setCurrentQ(0);
-      setExamMode(config.examMode);
-      setIsGenerating(false);
-      setState("quiz");
-      toast.success("Quiz generated successfully!");
-      if (currentTask && currentTask.intent === 'GENERATE_QUIZ') {
-        speak("Your quiz is ready. Good luck!");
-      }
+      toast.error(err?.message || "Failed to generate quiz. Please try again.");
     } finally {
-      if (currentTask && currentTask.intent === 'GENERATE_QUIZ') {
+      if (timer) clearInterval(timer);
+      setIsGenerating(false);
+      if (currentTask && currentTask.intent === "GENERATE_QUIZ") {
         completeTask();
       }
     }
   };
 
-  // Autonomous task execution
   React.useEffect(() => {
-    if (currentTask && currentTask.intent === 'GENERATE_QUIZ' && isDocumentsLoaded) {
+    if (currentTask && currentTask.intent === "GENERATE_QUIZ" && isDocumentsLoaded) {
       if (taskHandledRef.current === currentTask.timestamp) return;
       taskHandledRef.current = currentTask.timestamp;
 
-      const { source, topic_name } = currentTask.parameters;
+      const { topic_name } = currentTask.parameters || {};
       const docId = documents.length > 0 ? (documents[0].id || documents[0]._id) : null;
-      
+
       const config = {
         documentIds: docId ? [docId] : [],
         difficulty: "medium",
@@ -728,11 +423,14 @@ export const QuizPage = () => {
         examMode: false,
       };
 
-      setTimeout(() => {
-        runGenerationSteps(config);
-      }, 500);
+      const t = setTimeout(() => {
+        runGenerationStepsRef.current?.(config);
+      }, 400);
+      return () => clearTimeout(t);
     }
   }, [currentTask, documents, isDocumentsLoaded]);
+
+  runGenerationStepsRef.current = runGenerationSteps;
 
   const {
     register,
@@ -764,22 +462,21 @@ export const QuizPage = () => {
     : [];
 
   useEffect(() => {
-    if (state !== "quiz" || !examMode || timeLeft <= 0) return;
+    if (state !== "quiz" || !examMode || totalTime <= 0) return;
 
     const timer = setInterval(() => {
-      setTimeLeft((t) => {
-        if (t <= 1) {
-          clearInterval(timer);
-          toast.warning("Time is up! Auto-submitting quiz...");
-          setState("results");
-          return 0;
-        }
-        return t - 1;
-      });
+      setTimeLeft((t) => (t <= 1 ? 0 : t - 1));
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [state, examMode]);
+  }, [state, examMode, totalTime]);
+
+  useEffect(() => {
+    if (state === "quiz" && examMode && totalTime > 0 && timeLeft === 0) {
+      toast.warning("Time is up! Auto-submitting quiz...");
+      handleFinishQuizRef.current?.();
+    }
+  }, [state, examMode, totalTime, timeLeft]);
 
   useEffect(() => {
     if (state !== "quiz") return;
@@ -876,11 +573,35 @@ export const QuizPage = () => {
     return { correct, scorePct, skipped, weakTopics, strongTopics };
   };
 
+  const handleFinishQuiz = async () => {
+    const { scorePct } = calculateResults();
+    const timeTakenSec = examMode
+      ? Math.max(0, totalTime - timeLeft)
+      : Math.round(answeredCount * 45);
+    setState("results");
+
+    if (currentQuizId) {
+      try {
+        await quizService.submitAttempt(currentQuizId, {
+          answers,
+          score: scorePct,
+          percentage: scorePct,
+          duration: Math.round(timeTakenSec / 60),
+        });
+        loadRecentQuizzes();
+      } catch {
+        // non-blocking attempt persistence
+      }
+    }
+  };
+  handleFinishQuizRef.current = handleFinishQuiz;
+
   const exportCSV = () => {
     const { correct, scorePct } = calculateResults();
     const rows = [
       ["Question", "Type", "Your Answer", "Correct Answer", "Status"],
       ...questions.map((q) => {
+        const result = getQuestionResult(q);
         const ua = answers[q.id];
         let userAns = "";
         let correctAns = "";
@@ -892,12 +613,14 @@ export const QuizPage = () => {
           correctAns = q.correctAnswer ? "True" : "False";
         } else if (q.type === "fill-blanks") {
           userAns = Array.isArray(ua) ? ua.join(" | ") : "";
-          correctAns = q.correctAnswer.join(" | ");
+          correctAns = Array.isArray(q.correctAnswer)
+            ? q.correctAnswer.join(" | ")
+            : String(q.correctAnswer ?? "");
         } else {
           userAns = String(ua ?? "");
-          correctAns = String(q.correctAnswer);
+          correctAns = String(q.correctAnswer ?? "");
         }
-        const status = userAns === correctAns ? "Correct" : "Incorrect";
+        const status = result.correct ? "Correct" : "Incorrect";
         return [q.question, q.type, userAns, correctAns, status];
       }),
       [],
@@ -1319,53 +1042,83 @@ export const QuizPage = () => {
               <CardDescription>Click to review past attempts</CardDescription>
             </CardHeader>
             <CardContent className="space-y-2">
-              {RECENT_QUIZZES.map((rq) => (
-                <button
-                  key={rq.id}
-                  type="button"
-                  onClick={() => toast.message(`Opening ${rq.title}`)}
-                  className="w-full flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors text-left"
-                >
-                  <div
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
-                    style={{
-                      backgroundColor: `${SUBJECT_COLORS[SUBJECTS.indexOf(rq.subject) % SUBJECT_COLORS.length]}20`,
-                      color:
-                        SUBJECT_COLORS[
-                          SUBJECTS.indexOf(rq.subject) % SUBJECT_COLORS.length
-                        ],
+              {recentQuizzes.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
+                  No past quizzes yet. Generate one to begin!
+                </p>
+              ) : (
+                recentQuizzes.map((rq) => (
+                  <button
+                    key={rq.id}
+                    type="button"
+                    onClick={() => {
+                      if (rq.questions && rq.questions.length > 0) {
+                        const normalizedQs = rq.questions.map((q, idx) => ({
+                          id: q.id || generateId(),
+                          type: q.type || "mcq",
+                          question: q.question || `Question ${idx + 1}`,
+                          options: Array.isArray(q.options) ? q.options : [],
+                          correctAnswer:
+                            typeof q.correctAnswer === "number"
+                              ? q.correctAnswer
+                              : typeof q.correct === "number"
+                                ? q.correct
+                                : 0,
+                          explanation: q.explanation || "",
+                          topic: q.topic || rq.subject || "General",
+                        }));
+                        setCurrentQuizId(rq.id);
+                        setQuestions(normalizedQs);
+                        setAnswers({});
+                        setCurrentQ(0);
+                        setState("quiz");
+                      } else {
+                        toast.info(`${rq.title} (${rq.score}%)`);
+                      }
                     }}
+                    className="w-full flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors text-left"
                   >
-                    <BookOpen className="h-5 w-5" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                        {rq.title}
-                      </p>
-                      <span
-                        className={cn(
-                          "text-xs font-semibold",
-                          rq.score >= 75
-                            ? "text-accent-600 dark:text-accent-400"
-                            : rq.score >= 50
-                              ? "text-warning-600 dark:text-warning-400"
-                              : "text-danger-600 dark:text-danger-400",
-                        )}
-                      >
-                        {rq.score}%
-                      </span>
+                    <div
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
+                      style={{
+                        backgroundColor: `${SUBJECT_COLORS[Math.max(0, SUBJECTS.indexOf(rq.subject)) % SUBJECT_COLORS.length]}20`,
+                        color:
+                          SUBJECT_COLORS[
+                            Math.max(0, SUBJECTS.indexOf(rq.subject)) % SUBJECT_COLORS.length
+                          ],
+                      }}
+                    >
+                      <BookOpen className="h-5 w-5" />
                     </div>
-                    <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span>{rq.subject}</span>
-                      <span>·</span>
-                      <span>{rq.questionsCount} Qs</span>
-                      <span>·</span>
-                      <span>{formatDate(rq.date)}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between">
+                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          {rq.title}
+                        </p>
+                        <span
+                          className={cn(
+                            "text-xs font-semibold",
+                            rq.score >= 75
+                              ? "text-accent-600 dark:text-accent-400"
+                              : rq.score >= 50
+                                ? "text-warning-600 dark:text-warning-400"
+                                : "text-danger-600 dark:text-danger-400",
+                          )}
+                        >
+                          {rq.score}%
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span>{rq.subject}</span>
+                        <span>·</span>
+                        <span>{rq.questionsCount} Qs</span>
+                        <span>·</span>
+                        <span>{formatDate(rq.date)}</span>
+                      </div>
                     </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                ))
+              )}
             </CardContent>
           </Card>
         </div>
@@ -1692,7 +1445,7 @@ export const QuizPage = () => {
                       answers[question.id] !== undefined && (
                         <Button
                           variant="primary"
-                          onClick={() => setState("results")}
+                          onClick={handleFinishQuiz}
                           leftIcon={<Send className="h-4 w-4" />}
                         >
                           Submit Quiz
@@ -1782,7 +1535,7 @@ export const QuizPage = () => {
               <Button
                 variant="primary"
                 fullWidth
-                onClick={() => setState("results")}
+                onClick={handleFinishQuiz}
                 leftIcon={<Send className="h-4 w-4" />}
               >
                 Submit Quiz

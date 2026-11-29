@@ -1,11 +1,20 @@
 import React from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { ArrowLeft, Home } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 
 export const NotFoundPage = () => {
   const location = useLocation();
+  const navigate = useNavigate();
+
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate("/");
+    }
+  };
 
   return (
     <motion.div
@@ -35,7 +44,7 @@ export const NotFoundPage = () => {
           <Button
             variant="outline"
             leftIcon={<ArrowLeft className="h-4 w-4" />}
-            onClick={() => window.history.back()}
+            onClick={handleBack}
           >
             Go Back
           </Button>

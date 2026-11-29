@@ -1,5 +1,8 @@
+import logging
 import os
 import sys
+
+logger = logging.getLogger(__name__)
 
 # Monkey patch posthog telemetry globally to prevent chromadb 0.5.0 crash
 class MockPosthog:
@@ -11,7 +14,6 @@ sys.modules['posthog'] = MockPosthog()
 # Monkey patch sqlite3 to use newer pysqlite3 on Linux (Render)
 try:
     __import__('pysqlite3')
-    import sys
     sys.modules['sqlite3'] = sys.modules.pop('pysqlite3')
 except ImportError:
     pass
@@ -42,13 +44,13 @@ class ChromaDatabase:
     @classmethod
     def connect(cls):
         if not os.path.exists(settings.CHROMADB_PATH):
-            os.makedirs(settings.CHROMADB_PATH)
+            os.makedirs(settings.CHROMADB_PATH, exist_ok=True)
             
         cls.client = chromadb.PersistentClient(
             path=settings.CHROMADB_PATH,
             settings=Settings(anonymized_telemetry=False)
         )
-        print("Connected to ChromaDB")
+        logger.info("Connected to ChromaDB")
 
     @classmethod
     def get_client(cls):

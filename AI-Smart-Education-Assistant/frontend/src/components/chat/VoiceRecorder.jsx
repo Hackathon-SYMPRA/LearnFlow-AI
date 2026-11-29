@@ -31,6 +31,16 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
   const mediaRecorderRef = useRef(null);
   const streamRef = useRef(null);
   const audioElRef = useRef(null);
+  const audioUrlRef = useRef(null);
+  const stateRef = useRef(state);
+  const elapsedRef = useRef(elapsed);
+  const transcriptRef = useRef(transcript);
+  const interimRef = useRef(interim);
+
+  useEffect(() => { stateRef.current = state; }, [state]);
+  useEffect(() => { elapsedRef.current = elapsed; }, [elapsed]);
+  useEffect(() => { transcriptRef.current = transcript; }, [transcript]);
+  useEffect(() => { interimRef.current = interim; }, [interim]);
 
   const clearTimers = useCallback(() => {
     if (timerRef.current) {
@@ -53,6 +63,14 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
   const resetAll = useCallback(() => {
     clearTimers();
     stopMedia();
+    if (audioElRef.current) {
+      audioElRef.current.pause();
+      audioElRef.current.src = "";
+    }
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+      audioUrlRef.current = null;
+    }
     setState("idle");
     setElapsed(0);
     setTranscript("");
@@ -91,7 +109,7 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
       return;
     }
 
-    const finalText = (transcript + " " + interim).trim();
+    const finalText = (transcriptRef.current + " " + interimRef.current).trim();
     if (finalText.length === 0) {
       setState("too-short");
       return;
@@ -100,7 +118,7 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
     setTranscript(finalText);
     setInterim("");
     setState("finished");
-  }, [clearTimers, stopMedia, transcript, interim]);
+  }, [clearTimers, stopMedia]);
 
   const startRecording = useCallback(async () => {
     try {
@@ -146,9 +164,15 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
           }
         }
         if (finalText) {
-          setTranscript((prev) => (prev ? prev + " " : "") + finalText.trim());
+          setTranscript((prev) => {
+            const next = (prev ? prev + " " : "") + finalText.trim();
+            transcriptRef.current = next;
+            return next;
+          });
         }
-        setInterim(interimText.trim());
+        const trimmedInterim = interimText.trim();
+        interimRef.current = trimmedInterim;
+        setInterim(trimmedInterim);
       };
 
       recognition.onerror = (e) => {
@@ -164,8 +188,7 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
       };
 
       recognition.onend = () => {
-        // Only auto-finalize if elapsed reached max
-        if (state === "recording" && elapsed >= MAX_RECORDING_SECONDS) {
+        if (stateRef.current === "recording" && elapsedRef.current >= MAX_RECORDING_SECONDS) {
           finalizeRecording();
         }
       };
@@ -174,15 +197,18 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
       recognitionRef.current = recognition;
 
       startTimeRef.current = Date.now();
+      stateRef.current = "recording";
       setState("recording");
       startBars();
 
       timerRef.current = setInterval(() => {
         const secs = Math.floor((Date.now() - startTimeRef.current) / 1000);
+        elapsedRef.current = secs;
         setElapsed(secs);
         if (secs >= MAX_RECORDING_SECONDS) {
           try {
             recognitionRef.current?.stop();
+            mediaRecorderRef.current?.stop();
           } catch {
             /* ignore */
           }
@@ -198,7 +224,7 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
         toast.error("Could not start voice recording");
       }
     }
-  }, [clearTimers, stopMedia, startBars, state, elapsed, finalizeRecording]);
+  }, [clearTimers, stopMedia, startBars, finalizeRecording]);
 
   const stopRecording = useCallback(() => {
     try {
@@ -211,12 +237,16 @@ export const VoiceRecorder = ({ isOpen, onClose, onTranscript }) => {
     } catch {
       /* ignore */
     }
-    finalizeRecording();
+    setTimeout(() => finalizeRecording(), 120);
   }, [finalizeRecording]);
 
   const replayAudio = useCallback(() => {
     if (!audioBlobRef.current) return;
+    if (audioUrlRef.current) {
+      URL.revokeObjectURL(audioUrlRef.current);
+    }
     const url = URL.createObjectURL(audioBlobRef.current);
+    audioUrlRef.current = url;
     if (!audioElRef.current) {
       audioElRef.current = new Audio(url);
       audioElRef.current.onended = () => setState("finished");

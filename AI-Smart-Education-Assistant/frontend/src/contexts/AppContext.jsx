@@ -5,26 +5,19 @@ import React, {
   useCallback,
   useEffect,
 } from "react";
+import { STORAGE_KEYS } from "@/constants";
+import { storage } from "@/utils/storage";
 
 const AppContext = createContext(undefined);
 
 export const AppProvider = ({ children }) => {
-  const [sidebarCollapsed, setSidebarCollapsedState] = useState(() => {
-    try {
-      const stored = localStorage.getItem("edumind_sidebar_collapsed");
-      return stored ? JSON.parse(stored) : false;
-    } catch {
-      return false;
-    }
-  });
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState(() =>
+    Boolean(storage.get(STORAGE_KEYS.SIDEBAR_COLLAPSED, false)),
+  );
 
-  const [currentSubject, setCurrentSubjectState] = useState(() => {
-    try {
-      return localStorage.getItem("edumind_current_subject");
-    } catch {
-      return null;
-    }
-  });
+  const [currentSubject, setCurrentSubjectState] = useState(() =>
+    storage.get(STORAGE_KEYS.CURRENT_SUBJECT, null),
+  );
 
   const [internetStatus, setInternetStatus] = useState({
     isOnline: navigator.onLine,
@@ -60,32 +53,27 @@ export const AppProvider = ({ children }) => {
     [],
   );
 
-  const setSidebarCollapsed = useCallback((collapsed) => {
-    setSidebarCollapsedState(collapsed);
-    try {
-      localStorage.setItem(
-        "edumind_sidebar_collapsed",
-        JSON.stringify(collapsed),
-      );
-    } catch {
-      // ignore
-    }
+  const setSidebarCollapsed = useCallback((collapsedOrUpdater) => {
+    setSidebarCollapsedState((prev) => {
+      const next =
+        typeof collapsedOrUpdater === "function"
+          ? collapsedOrUpdater(prev)
+          : collapsedOrUpdater;
+      storage.set(STORAGE_KEYS.SIDEBAR_COLLAPSED, next);
+      return next;
+    });
   }, []);
 
   const toggleSidebar = useCallback(() => {
-    setSidebarCollapsed(!sidebarCollapsed);
-  }, [sidebarCollapsed, setSidebarCollapsed]);
+    setSidebarCollapsed((prev) => !prev);
+  }, [setSidebarCollapsed]);
 
   const setCurrentSubject = useCallback((subject) => {
     setCurrentSubjectState(subject);
-    try {
-      if (subject) {
-        localStorage.setItem("edumind_current_subject", subject);
-      } else {
-        localStorage.removeItem("edumind_current_subject");
-      }
-    } catch {
-      // ignore
+    if (subject) {
+      storage.set(STORAGE_KEYS.CURRENT_SUBJECT, subject);
+    } else {
+      storage.remove(STORAGE_KEYS.CURRENT_SUBJECT);
     }
   }, []);
 

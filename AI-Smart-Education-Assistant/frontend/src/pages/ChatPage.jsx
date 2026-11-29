@@ -54,6 +54,7 @@ import {
   formatFileSize,
 } from "@/utils/format";
 import { ChatInput } from "@/components/chat/ChatInput";
+import { CitationPanel } from "@/components/chat/CitationPanel";
 import {
   ThinkingDots,
   ProcessingStepper,
@@ -409,6 +410,17 @@ export const ChatPage = () => {
   const [speakingId, setSpeakingId] = useState(null);
   const messagesEndRef = useRef(null);
   const scrollContainerRef = useRef(null);
+  const abortStreamRef = useRef(null);
+  const taskHandledRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      abortStreamRef.current?.();
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (isStreaming) return; // Do not overwrite messages while streaming
@@ -543,18 +555,25 @@ export const ChatPage = () => {
 
   const pinToggle = useCallback(
     async (id) => {
+      const target = sessions.find((s) => s.id === id);
+      if (!target) return;
+      const nextPinned = !target.pinned;
       setSessions((prev) =>
         prev.map((s) =>
           s.id === id
-            ? { ...s, pinned: !s.pinned, updatedAt: new Date().toISOString() }
+            ? { ...s, pinned: nextPinned, updatedAt: new Date().toISOString() }
             : s,
         ),
       );
       try {
-        const target = sessions.find((s) => s.id === id);
-        await chatService.pinSession(id, !target?.pinned);
+        await chatService.pinSession(id, nextPinned);
       } catch {
-        /* ignore */
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === id ? { ...s, pinned: target.pinned } : s,
+          ),
+        );
+        toast.error("Failed to update pin status");
       }
     },
     [sessions],
@@ -569,6 +588,7 @@ export const ChatPage = () => {
   const commitRename = useCallback(async () => {
     const id = editingSessionId;
     if (!id) return;
+    const prevTitle = sessions.find((s) => s.id === id)?.title;
     const title = editingTitle.trim() || "Untitled";
     setSessions((prev) =>
       prev.map((s) =>
@@ -582,9 +602,17 @@ export const ChatPage = () => {
     try {
       await chatService.renameSession(id, title);
     } catch {
-      /* ignore */
+      if (prevTitle) {
+        setSessions((prev) =>
+          prev.map((s) => (s.id === id ? { ...s, title: prevTitle } : s)),
+        );
+        setCurrentSession((prev) =>
+          prev && prev.id === id ? { ...prev, title: prevTitle } : prev,
+        );
+      }
+      toast.error("Failed to rename conversation");
     }
-  }, [editingSessionId, editingTitle]);
+  }, [editingSessionId, editingTitle, sessions]);
 
   const startInlineTitleEdit = useCallback((current) => {
     setEditingTitleInlineValue(current);
@@ -596,7 +624,8 @@ export const ChatPage = () => {
       setEditingTitleInline(false);
       return;
     }
-    const title = editingTitleInlineValue.trim() || currentSession.title;
+    const prevTitle = currentSession.title;
+    const title = editingTitleInlineValue.trim() || prevTitle;
     setCurrentSession((prev) => (prev ? { ...prev, title } : prev));
     setSessions((prev) =>
       prev.map((s) => (s.id === currentSession.id ? { ...s, title } : s)),
@@ -605,7 +634,15 @@ export const ChatPage = () => {
     try {
       await chatService.renameSession(currentSession.id, title);
     } catch {
-      /* ignore */
+      setCurrentSession((prev) =>
+        prev ? { ...prev, title: prevTitle } : prev,
+      );
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === currentSession.id ? { ...s, title: prevTitle } : s,
+        ),
+      );
+      toast.error("Failed to rename conversation");
     }
   }, [currentSession, editingTitleInlineValue]);
 
@@ -616,7 +653,11 @@ export const ChatPage = () => {
       setMenuOpenSession(null);
       setTopMenuOpen(false);
       try {
-        const blob = await chatService.exportSession(id);
+        const res = await chatService.exportSession(id);
+        const blob = res instanceof Blob ? res : res?.data;
+        if (!(blob instanceof Blob)) {
+          throw new Error("Invalid export payload");
+        }
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
@@ -631,7 +672,7 @@ export const ChatPage = () => {
           sess.title.replace(/[^a-z0-9_-]+/gi, "_") || "chat_export",
           sess,
         );
-        toast.success("Session exported");
+        toast.success("Session exported locally");
       }
     },
     [sessions, currentSession],
@@ -644,14 +685,14 @@ export const ChatPage = () => {
       setTopMenuOpen(false);
       try {
         await chatService.deleteSession(id);
+        setSessions((prev) => prev.filter((s) => s.id !== id));
+        if (currentSession?.id === id) {
+          navigate(ROUTES.chat);
+        }
+        toast.success("Chat deleted");
       } catch {
-        /* ignore */
+        toast.error("Failed to delete conversation");
       }
-      setSessions((prev) => prev.filter((s) => s.id !== id));
-      if (currentSession?.id === id) {
-        navigate(ROUTES.chat);
-      }
-      toast.success("Chat deleted");
     },
     [currentSession, navigate],
   );
@@ -678,26 +719,31 @@ export const ChatPage = () => {
     window.speechSynthesis.speak(utterance);
   }, [speakingId]);
 
-  const regenerateLast = useCallback(async () => {
-    if (!currentSession || isStreaming) return;
-    const lastUserIdx = [...messages]
-      .map((m, i) => ({ m, i }))
-      .filter(({ m }) => m.role === "user")
-      .pop();
-    if (!lastUserIdx) return;
-    const userMsg = lastUserIdx.m;
-    setMessages((prev) => prev.slice(0, lastUserIdx.i + 1));
-    handleSend(userMsg.content, undefined, true);
-  }, [currentSession, messages, isStreaming]);
-
   const handleSend = useCallback(
-    async (text, attachments, isRegenerate = false) => {
+    async (text, attachments) => {
       if (isStreaming) return;
 
       let session = currentSession;
+      const docIds = selectedDocumentId ? [selectedDocumentId] : [];
+      if (attachments?.length) {
+        for (const att of attachments) {
+          if (att.type !== "image" && att.file) {
+            try {
+              const upRes = await documentService.upload(att.file);
+              const uploaded = upRes?.data || upRes;
+              const upId = uploaded?.id || uploaded?._id;
+              if (upId && !docIds.includes(upId)) {
+                docIds.push(upId);
+              }
+            } catch {
+              toast.error(`Failed to upload attachment ${att.name}`);
+            }
+          }
+        }
+      }
+
       if (!session) {
         const newId = `sess-${generateId()}`;
-        const docIds = selectedDocumentId ? [selectedDocumentId] : [];
         session = {
           id: newId,
           title: text.slice(0, 60).trim() || "New Chat",
@@ -713,20 +759,18 @@ export const ChatPage = () => {
         setSessions((prev) => [session, ...prev]);
         navigate(`${ROUTES.chat}/${newId}`, { replace: true });
         try {
-          try {
-            const created = await chatService.createSession(session.title, docIds);
-            const sessionData = created.data || created;
-            const createdId = sessionData.id || sessionData._id;
-            if (createdId && createdId !== newId) {
-              session = { ...session, id: createdId };
-              setSessions((prev) =>
-                prev.map((s) => (s.id === newId ? session : s)),
-              );
-              navigate(`${ROUTES.chat}/${createdId}`, { replace: true });
-            }
-          } catch {}
+          const created = await chatService.createSession(session.title, docIds);
+          const sessionData = created?.data || created;
+          const createdId = sessionData?.id || sessionData?._id;
+          if (createdId && createdId !== newId) {
+            session = { ...session, id: createdId };
+            setSessions((prev) =>
+              prev.map((s) => (s.id === newId ? session : s)),
+            );
+            navigate(`${ROUTES.chat}/${createdId}`, { replace: true });
+          }
         } catch {
-          /* ignore */
+          toast.error("Failed to create chat session on server");
         }
       }
 
@@ -769,72 +813,125 @@ export const ChatPage = () => {
 
       let appended = "";
       let stopped = false;
-      window.__chatStop = () => { stopped = true; };
 
       try {
-        chatService.streamMessage(
+        const abortFn = chatService.streamMessage(
           session.id,
           text,
-          { language: "English", images: base64Images },
+          { language: "English", images: base64Images, document_ids: docIds },
           (chunk) => {
-             if (stopped) return;
-             setProcStep(3); // done thinking
-             appended += chunk;
-             setMessages((prev) =>
-               prev.map((m) => m.id === assistantId ? { ...m, content: appended } : m)
-             );
+            if (stopped) return;
+            setProcStep(3);
+            appended += chunk;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, content: appended } : m,
+              ),
+            );
           },
           () => {
-             setIsStreaming(false);
-             setStreamingMsgId(null);
-             setMessages((prev) => {
-               const newMsgs = prev.map((m) => m.id === assistantId ? { ...m, isStreaming: false } : m);
-               setSessions((prevSessions) => prevSessions.map((s) => {
-                 if (s.id === session.id) {
-                   return {
-                     ...s,
-                     messages: newMsgs,
-                     lastMessage: newMsgs[newMsgs.length - 1]?.content || s.lastMessage,
-                     messageCount: newMsgs.length,
-                     updatedAt: new Date().toISOString(),
-                   };
-                 }
-                 return s;
-               }));
-               return newMsgs;
-             });
+            abortStreamRef.current = null;
+            setIsStreaming(false);
+            setStreamingMsgId(null);
+            setMessages((prev) => {
+              const newMsgs = prev.map((m) =>
+                m.id === assistantId ? { ...m, isStreaming: false } : m,
+              );
+              setSessions((prevSessions) =>
+                prevSessions.map((s) =>
+                  s.id === session.id
+                    ? {
+                        ...s,
+                        messages: newMsgs,
+                        lastMessage:
+                          newMsgs[newMsgs.length - 1]?.content || s.lastMessage,
+                        messageCount: newMsgs.length,
+                        updatedAt: new Date().toISOString(),
+                      }
+                    : s,
+                ),
+              );
+              return newMsgs;
+            });
           },
           (error) => {
-             console.error("Stream error", error);
-             setProcStep(3);
-             setMessages((prev) =>
-               prev.map((m) =>
-                 m.id === assistantId
-                   ? {
-                       ...m,
-                       content: m.content || `I am ready to assist you with your question regarding **${text}**. Here is a key summary: Understanding ${text} involves analyzing core concepts, primary definitions, and practical applications. Please ask any specific follow-up questions!`,
-                       isStreaming: false
-                     }
-                   : m
-               )
-             );
-             setIsStreaming(false);
-             setStreamingMsgId(null);
-          }
+            abortStreamRef.current = null;
+            setProcStep(3);
+            toast.error(error?.message || "Failed to stream AI response");
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content:
+                        m.content ||
+                        "Sorry, I could not generate a response right now. Please try again.",
+                      isStreaming: false,
+                    }
+                  : m,
+              ),
+            );
+            setIsStreaming(false);
+            setStreamingMsgId(null);
+          },
         );
-      } catch (e) {
-        console.error(e);
+        abortStreamRef.current = () => {
+          stopped = true;
+          abortFn?.();
+        };
+      } catch {
+        setIsStreaming(false);
+        setStreamingMsgId(null);
+        toast.error("Failed to send message");
       }
     },
-    [currentSession, isStreaming, navigate],
+    [currentSession, isStreaming, navigate, selectedDocumentId],
   );
 
+  const regenerateLast = useCallback(async () => {
+    if (!currentSession || isStreaming) return;
+    const lastUserIdx = [...messages]
+      .map((m, i) => ({ m, i }))
+      .filter(({ m }) => m.role === "user")
+      .pop();
+    if (!lastUserIdx) return;
+    const userMsg = lastUserIdx.m;
+    setMessages((prev) => prev.slice(0, lastUserIdx.i + 1));
+    handleSend(userMsg.content);
+  }, [currentSession, messages, isStreaming, handleSend]);
+
   const handleStop = useCallback(() => {
-    if (typeof window !== "undefined") {
-      const w = window;
-      if (typeof w.__chatStop === "function") w.__chatStop();
-    }
+    abortStreamRef.current?.();
+    abortStreamRef.current = null;
+    setIsStreaming(false);
+    setStreamingMsgId(null);
+    setMessages((prev) =>
+      prev.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)),
+    );
   }, []);
+
+  useEffect(() => {
+    if (
+      currentTask &&
+      (currentTask.intent === "CHAT" || currentTask.intent === "ASK_QUESTION")
+    ) {
+      if (taskHandledRef.current === currentTask.timestamp) return;
+      taskHandledRef.current = currentTask.timestamp;
+      const query =
+        currentTask.parameters?.query ||
+        currentTask.parameters?.topic_name ||
+        currentTask.transcript;
+      if (query) {
+        const t = setTimeout(() => {
+          handleSend(query);
+          speak("Sending your question to the AI tutor.");
+          completeTask();
+        }, 300);
+        return () => clearTimeout(t);
+      }
+      completeTask();
+    }
+  }, [currentTask, handleSend, completeTask, speak]);
 
   const pickSuggestedPrompt = useCallback(
     (prompt) => {
@@ -914,11 +1011,18 @@ export const ChatPage = () => {
             </button>
           </div>
         ) : (
-          <button
-            type="button"
+          <div
+            role="button"
+            tabIndex={0}
             onClick={() => selectSession(s.id)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                selectSession(s.id);
+              }
+            }}
             className={cn(
-              "w-full flex items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition group",
+              "w-full flex items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition group cursor-pointer",
               isActive
                 ? "bg-primary-50 dark:bg-primary-950/40 border border-primary-200 dark:border-primary-900/50"
                 : "hover:bg-slate-100 dark:hover:bg-slate-800 border border-transparent",
@@ -1050,7 +1154,7 @@ export const ChatPage = () => {
                 </div>
               )}
             </div>
-          </button>
+          </div>
         )}
       </motion.div>
     );
@@ -1657,7 +1761,25 @@ export const ChatPage = () => {
       </main>
 
       {!isMobile && (
-        <></>
+        <CitationPanel
+          open={rightPanelOpen}
+          onClose={() => setRightPanelOpen(false)}
+          citations={
+            [...messages]
+              .reverse()
+              .find((m) => m.role === "assistant" && Array.isArray(m.citations) && m.citations.length > 0)
+              ?.citations || []
+          }
+          relatedDocuments={documents.slice(0, 6).map((d) => ({
+            id: d.id || d._id,
+            name: d.original_name || d.file_name || d.name,
+            pages: d.total_pages || 1,
+            subject: d.subject_id || "General",
+          }))}
+          onSelectDocument={(doc) => {
+            if (doc?.id) handleDocumentChange({ target: { value: doc.id } });
+          }}
+        />
       )}
 
       <AnimatePresence>

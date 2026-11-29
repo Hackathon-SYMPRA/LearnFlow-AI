@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Upload,
@@ -18,20 +18,11 @@ import {
   FileType,
   X,
   SortAsc,
-  BookOpen,
-  Calculator,
-  Atom,
-  FlaskConical,
-  Brain,
-  Globe,
-  History,
-  Newspaper,
-  LineChart,
-  Theater,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { ROUTES, SUBJECT_COLORS, STORAGE_KEYS } from "@/constants";
-import { useDebounce, useLocalStorage } from "@/hooks";
+import { ROUTES, SUBJECT_COLORS } from "@/constants";
+import { useDebounce } from "@/hooks";
+import { documentService, subjectService } from "@/services";
 import { toast } from "@/components/ui/Toast";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -42,140 +33,57 @@ import {
   formatFileSize,
   formatRelativeTime,
   formatDate,
-  generateId,
 } from "@/utils/format";
 
-const subjectIconMap = {
-  BookOpen,
-  Calculator,
-  Atom,
-  FlaskConical,
-  Brain,
-  Globe,
-  History,
-  Newspaper,
-  LineChart,
-  Theater,
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res;
+
+const normalizeDocType = (rawType = "", name = "") => {
+  const lower = `${rawType} ${name}`.toLowerCase();
+  if (lower.includes("pdf")) return "pdf";
+  if (
+    lower.includes("png") ||
+    lower.includes("jpg") ||
+    lower.includes("jpeg") ||
+    lower.includes("webp") ||
+    lower.includes("image")
+  ) {
+    return "image";
+  }
+  if (lower.includes("doc")) return "doc";
+  if (lower.includes("txt") || lower.includes("text") || lower.includes("md")) {
+    return "text";
+  }
+  return "pdf";
 };
 
-const getDemoDocuments = () => [
-  {
-    id: generateId(),
-    name: "Calculus_Chapter5_Integration.pdf",
-    type: "pdf",
-    size: 3200000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 3600000 * 2).toISOString(),
-    subject: "Mathematics",
-    pages: 45,
-    favorite: true,
-    lastOpened: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Organic_Chemistry_Notes_Reactions.pdf",
-    type: "pdf",
-    size: 5400000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 3600000 * 5).toISOString(),
-    subject: "Chemistry",
-    pages: 72,
-    favorite: false,
-    lastOpened: new Date(Date.now() - 86400000).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Physics_Waves_and_Optics.docx",
-    type: "doc",
-    size: 890000,
-    status: "processing",
-    uploadDate: new Date(Date.now() - 3600000 * 1).toISOString(),
-    subject: "Physics",
-    pages: 18,
-    progress: 65,
-    favorite: false,
-  },
-  {
-    id: generateId(),
-    name: "Diagram_Mitochondria_Structure.png",
-    type: "image",
-    size: 2100000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 2).toISOString(),
-    subject: "Biology",
-    favorite: true,
-    lastOpened: new Date(Date.now() - 86400000 * 3).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "CS_Algorithms_Notes.txt",
-    type: "text",
-    size: 145000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000).toISOString(),
-    subject: "Computer Science",
-    pages: 12,
-    favorite: false,
-    lastOpened: new Date(Date.now() - 3600000 * 6).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "World_War_II_Timeline.pdf",
-    type: "pdf",
-    size: 2800000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 5).toISOString(),
-    subject: "History",
-    pages: 34,
-    favorite: false,
-  },
-  {
-    id: generateId(),
-    name: "Macroeconomics_Study_Guide.pdf",
-    type: "pdf",
-    size: 4100000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 3).toISOString(),
-    subject: "Economics",
-    pages: 58,
-    favorite: true,
-    lastOpened: new Date(Date.now() - 3600000 * 10).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Hamlet_Act_by_Act_Analysis.docx",
-    type: "doc",
-    size: 520000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 4).toISOString(),
-    subject: "English Literature",
-    pages: 22,
-    favorite: false,
-    lastOpened: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Quantum_Mechanics_Lecture.jpg",
-    type: "image",
-    size: 3500000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 6).toISOString(),
-    subject: "Physics",
-    favorite: false,
-  },
-  {
-    id: generateId(),
-    name: "Neural_Networks_Overview.pdf",
-    type: "pdf",
-    size: 6200000,
-    status: "failed",
-    uploadDate: new Date(Date.now() - 3600000 * 30).toISOString(),
-    subject: "Computer Science",
-    pages: 88,
-    favorite: false,
-    processingError: "File corrupted during upload",
-  },
-];
+const normalizeStatus = (raw) => {
+  if (!raw) return "ready";
+  const s = String(raw).toLowerCase();
+  if (s === "completed" || s === "ready" || s === "done") return "ready";
+  if (s === "failed" || s === "error") return "failed";
+  if (s === "uploading") return "uploading";
+  return "processing";
+};
+
+const mapBackendDoc = (d, subjectNameMap) => {
+  const name = d.original_name || d.file_name || d.name || "Untitled";
+  const subjId = d.subject_id || "";
+  const subjectName =
+    subjectNameMap[subjId] || d.subject || subjId || "Uncategorized";
+  return {
+    id: d.id || d._id,
+    name,
+    type: normalizeDocType(d.file_type, name),
+    size: Number(d.file_size ?? d.size ?? 0),
+    status: normalizeStatus(d.processing_status ?? d.status),
+    uploadDate: d.upload_date || d.created_at || new Date().toISOString(),
+    subject: subjectName,
+    subjectId: subjId,
+    pages: d.total_pages ?? d.pages,
+    favorite: Boolean(d.is_favorite ?? d.favorite),
+    lastOpened: d.last_opened || d.updated_at,
+  };
+};
 
 const container = {
   hidden: { opacity: 0 },
@@ -231,12 +139,61 @@ const getFileIcon = (type) => {
 };
 
 const getSubjectColor = (subjectName, subjects) => {
-  const found = subjects.find((s) => s.name === subjectName);
+  const found = subjects.find(
+    (s) => (s.subject_name || s.name) === subjectName,
+  );
   return found?.color ?? SUBJECT_COLORS[0];
 };
 
-const PreviewModal = ({ open, doc, onClose, onDownload }) => {
+const PreviewModal = ({ open, doc, subjects, onClose, onDownload }) => {
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const [textContent, setTextContent] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  useEffect(() => {
+    if (!open || !doc?.id) {
+      setPreviewUrl(null);
+      setTextContent(null);
+      return;
+    }
+
+    let objectUrl = null;
+    let active = true;
+
+    const loadPreview = async () => {
+      if (!["image", "pdf", "text"].includes(doc.type)) return;
+      setPreviewLoading(true);
+      try {
+        const res = await documentService.download(doc.id);
+        const blob = res instanceof Blob ? res : res?.data;
+        if (!active || !(blob instanceof Blob)) return;
+
+        if (doc.type === "text") {
+          const text = await blob.text();
+          if (active) setTextContent(text.slice(0, 15000));
+        } else {
+          objectUrl = URL.createObjectURL(blob);
+          if (active) setPreviewUrl(objectUrl);
+          else URL.revokeObjectURL(objectUrl);
+        }
+      } catch {
+        // Metadata view still works if raw file preview cannot load
+      } finally {
+        if (active) setPreviewLoading(false);
+      }
+    };
+
+    loadPreview();
+
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [open, doc]);
+
   if (!open || !doc) return null;
+
+  const subjColor = getSubjectColor(doc.subject ?? "", subjects);
 
   return (
     <AnimatePresence>
@@ -301,59 +258,43 @@ const PreviewModal = ({ open, doc, onClose, onDownload }) => {
 
           <div className="flex flex-1 overflow-hidden">
             <div className="flex-1 overflow-auto p-6 bg-slate-50 dark:bg-slate-950/50">
-              <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm p-8 min-h-[500px]">
-                <div className="mb-6 pb-6 border-b border-slate-200 dark:border-slate-800">
+              {previewLoading ? (
+                <div className="flex h-[500px] items-center justify-center text-sm text-slate-500">
+                  Loading document preview...
+                </div>
+              ) : doc.type === "image" && previewUrl ? (
+                <div className="flex h-full items-center justify-center">
+                  <img
+                    src={previewUrl}
+                    alt={doc.name}
+                    className="max-h-[70vh] rounded-xl border border-slate-200 dark:border-slate-800 object-contain shadow-sm"
+                  />
+                </div>
+              ) : doc.type === "pdf" && previewUrl ? (
+                <iframe
+                  title={doc.name}
+                  src={previewUrl}
+                  className="h-[70vh] w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white"
+                />
+              ) : doc.type === "text" && textContent !== null ? (
+                <pre className="mx-auto max-w-3xl whitespace-pre-wrap rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 text-sm leading-relaxed text-slate-700 dark:text-slate-300">
+                  {textContent || "(Empty document)"}
+                </pre>
+              ) : (
+                <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm p-8 min-h-[400px] flex flex-col justify-center items-center text-center">
                   <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-50 text-primary-600 dark:bg-primary-950/40 dark:text-primary-400 mb-4">
                     {getFileIcon(doc.type)}
                   </div>
                   <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100">
                     {doc.name.replace(/\.[^.]+$/, "")}
                   </h3>
-                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Preview of document contents
+                  <p className="mt-2 text-sm text-slate-500 dark:text-slate-400 max-w-md">
+                    Inline preview is available for PDFs, images, and text files.
+                    Click Download above to open this {doc.type.toUpperCase()}{" "}
+                    file locally.
                   </p>
                 </div>
-                <div className="space-y-4 text-slate-700 dark:text-slate-300 leading-relaxed">
-                  <p className="font-medium text-lg text-slate-900 dark:text-slate-100">
-                    Document Summary
-                  </p>
-                  <p>
-                    This is a preview representation of your study document. In
-                    production, this would render the actual PDF pages, document
-                    text, or image content. The preview allows you to quickly
-                    verify the document content before asking questions or
-                    generating quizzes.
-                  </p>
-                  <p className="font-medium text-lg text-slate-900 dark:text-slate-100 mt-6">
-                    Key Topics
-                  </p>
-                  <ul className="list-disc pl-5 space-y-1.5">
-                    <li>
-                      Introduction to core concepts and foundational material
-                    </li>
-                    <li>Detailed analysis with examples and diagrams</li>
-                    <li>Practical applications and real-world scenarios</li>
-                    <li>
-                      Summary and review questions at the end of each section
-                    </li>
-                    <li>References and further reading recommendations</li>
-                  </ul>
-                  <p className="font-medium text-lg text-slate-900 dark:text-slate-100 mt-6">
-                    Page Preview
-                  </p>
-                  <div className="rounded-lg bg-slate-50 dark:bg-slate-800/50 p-4 border border-slate-200 dark:border-slate-800">
-                    <p className="text-sm italic text-slate-500 dark:text-slate-400 mb-2">
-                      Page 1 of {doc.pages ?? "N/A"}
-                    </p>
-                    <p className="text-sm leading-relaxed">
-                      Lorem ipsum dolor sit amet, consectetur adipiscing elit.
-                      Sed do eiusmod tempor incididunt ut labore et dolore magna
-                      aliqua. Ut enim ad minim veniam, quis nostrud exercitation
-                      ullamco laboris nisi ut aliquip ex ea commodo consequat.
-                    </p>
-                  </div>
-                </div>
-              </div>
+              )}
             </div>
 
             <aside className="hidden lg:block w-72 shrink-0 border-l border-slate-200 dark:border-slate-800 p-5 overflow-auto bg-white dark:bg-slate-900">
@@ -376,10 +317,9 @@ const PreviewModal = ({ open, doc, onClose, onDownload }) => {
                   <dd className="font-medium text-slate-900 dark:text-slate-100 mt-0.5 flex items-center gap-2">
                     <span
                       className="inline-flex h-2 w-2 rounded-full"
-                      style={{ backgroundColor: SUBJECT_COLORS[0] }}
+                      style={{ backgroundColor: subjColor }}
                       aria-hidden="true"
                     />
-
                     {doc.subject ?? "Uncategorized"}
                   </dd>
                 </div>
@@ -412,7 +352,7 @@ const PreviewModal = ({ open, doc, onClose, onDownload }) => {
                 {doc.lastOpened && (
                   <div>
                     <dt className="text-slate-500 dark:text-slate-400 text-xs">
-                      Last Opened
+                      Last Updated
                     </dt>
                     <dd className="font-medium text-slate-900 dark:text-slate-100 mt-0.5">
                       {formatRelativeTime(doc.lastOpened)}
@@ -473,6 +413,7 @@ const PreviewModal = ({ open, doc, onClose, onDownload }) => {
 const ContextMenu = ({
   open,
   doc,
+  position,
   onClose,
   onFavorite,
   onPreview,
@@ -485,7 +426,7 @@ const ContextMenu = ({
 
   return (
     <div
-      className="fixed inset-0 z-30"
+      className="fixed inset-0 z-40"
       onClick={onClose}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -494,7 +435,11 @@ const ContextMenu = ({
       aria-hidden="true"
     >
       <div
-        className="absolute right-4 top-4 z-40 w-52 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-dropdown p-1.5"
+        style={{
+          left: position ? `${position.x}px` : undefined,
+          top: position ? `${position.y}px` : undefined,
+        }}
+        className="fixed z-50 w-52 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-dropdown p-1.5"
         role="menu"
         onClick={(e) => e.stopPropagation()}
       >
@@ -577,8 +522,6 @@ const DocCardGrid = ({
   onToggleFavorite,
   onPreview,
   onDownload,
-  onRename,
-  onReplace,
   onDelete,
   onOpenMenu,
 }) => {
@@ -627,9 +570,9 @@ const DocCardGrid = ({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenMenu(doc);
+                onOpenMenu(doc, e);
               }}
-              className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm text-slate-500 hover:bg-white dark:hover:bg-slate-900 transition-colors opacity-0 group-hover:opacity-100"
+              className="p-2 rounded-lg bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm text-slate-500 hover:bg-white dark:hover:bg-slate-900 transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
               aria-label={`Actions for ${doc.name}`}
             >
               <MoreVertical className="h-4 w-4" />
@@ -742,9 +685,6 @@ const DocRowList = ({
   onToggleFavorite,
   onPreview,
   onDownload,
-  onRename,
-  onReplace,
-  onDelete,
   onOpenMenu,
 }) => {
   const subjectColor = getSubjectColor(doc.subject ?? "", subjects);
@@ -843,7 +783,7 @@ const DocRowList = ({
         </button>
         <button
           type="button"
-          onClick={() => onOpenMenu(doc)}
+          onClick={(e) => onOpenMenu(doc, e)}
           className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
           aria-label="More actions"
         >
@@ -856,8 +796,9 @@ const DocRowList = ({
 
 export const LibraryPage = () => {
   const navigate = useNavigate();
-  const [storedSubjects] = useLocalStorage(STORAGE_KEYS.SUBJECTS, []);
+  const [subjects, setSubjects] = useState([]);
   const [documents, setDocuments] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   const [viewMode, setViewMode] = useState("grid");
   const [search, setSearch] = useState("");
@@ -870,19 +811,73 @@ export const LibraryPage = () => {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [menuDoc, setMenuDoc] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState(null);
+
+  const replaceInputRef = useRef(null);
+  const replaceTargetDocRef = useRef(null);
 
   useEffect(() => {
-    setDocuments(getDemoDocuments());
+    let active = true;
+    const loadLibrary = async () => {
+      setLoading(true);
+      try {
+        const [docsRes, subjRes] = await Promise.allSettled([
+          documentService.list(),
+          subjectService.list(),
+        ]);
+        if (!active) return;
+
+        const loadedSubjects =
+          subjRes.status === "fulfilled" && Array.isArray(unwrap(subjRes.value))
+            ? unwrap(subjRes.value)
+            : [];
+        setSubjects(loadedSubjects);
+
+        const subjectNameMap = {};
+        loadedSubjects.forEach((s) => {
+          const sid = s.id || s._id;
+          const sname = s.subject_name || s.name;
+          if (sid && sname) subjectNameMap[sid] = sname;
+        });
+
+        const rawDocs =
+          docsRes.status === "fulfilled" ? unwrap(docsRes.value) : [];
+        if (Array.isArray(rawDocs)) {
+          setDocuments(rawDocs.map((d) => mapBackendDoc(d, subjectNameMap)));
+        }
+      } catch {
+        if (active) toast.error("Failed to load document library");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadLibrary();
+    return () => {
+      active = false;
+    };
   }, []);
+
+  const subjectNameMap = useMemo(() => {
+    const map = {};
+    subjects.forEach((s) => {
+      const sid = s.id || s._id;
+      const sname = s.subject_name || s.name;
+      if (sid && sname) map[sid] = sname;
+    });
+    return map;
+  }, [subjects]);
 
   const uniqueSubjects = useMemo(() => {
     const set = new Set();
     documents.forEach((d) => {
       if (d.subject) set.add(d.subject);
     });
-    storedSubjects.forEach((s) => set.add(s.name));
+    subjects.forEach((s) => {
+      const name = s.subject_name || s.name;
+      if (name) set.add(name);
+    });
     return Array.from(set).sort();
-  }, [documents, storedSubjects]);
+  }, [documents, subjects]);
 
   const filtered = useMemo(() => {
     let list = documents;
@@ -938,13 +933,24 @@ export const LibraryPage = () => {
 
   const clearSubjects = () => setSelectedSubjects([]);
 
-  const handleToggleFavorite = (doc) => {
+  const handleToggleFavorite = async (doc) => {
+    const nextFav = !doc.favorite;
     setDocuments((list) =>
-      list.map((d) => (d.id === doc.id ? { ...d, favorite: !d.favorite } : d)),
+      list.map((d) => (d.id === doc.id ? { ...d, favorite: nextFav } : d)),
     );
-    toast.success(
-      doc.favorite ? "Removed from favorites" : "Added to favorites",
-    );
+    try {
+      await documentService.favoriteToggle(doc.id);
+      toast.success(
+        nextFav ? "Added to favorites" : "Removed from favorites",
+      );
+    } catch {
+      setDocuments((list) =>
+        list.map((d) =>
+          d.id === doc.id ? { ...d, favorite: !nextFav } : d,
+        ),
+      );
+      toast.error("Failed to update favorite status");
+    }
   };
 
   const handlePreview = (doc) => {
@@ -952,32 +958,98 @@ export const LibraryPage = () => {
     setPreviewOpen(true);
   };
 
-  const handleDownload = (doc) => {
-    toast.success(`Downloading ${doc.name}`);
+  const handleDownload = async (doc) => {
+    try {
+      const res = await documentService.download(doc.id);
+      const blob = res instanceof Blob ? res : res?.data;
+      if (!(blob instanceof Blob)) {
+        toast.error("Unable to download document");
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = doc.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(`Downloaded ${doc.name}`);
+    } catch {
+      toast.error(`Failed to download ${doc.name}`);
+    }
   };
 
-  const handleRename = (doc) => {
+  const handleRename = async (doc) => {
     const newName = window.prompt("Rename document:", doc.name);
-    if (newName && newName.trim()) {
+    if (!newName || !newName.trim() || newName.trim() === doc.name) return;
+    const trimmed = newName.trim();
+    try {
+      await documentService.rename(doc.id, trimmed);
       setDocuments((list) =>
-        list.map((d) => (d.id === doc.id ? { ...d, name: newName.trim() } : d)),
+        list.map((d) => (d.id === doc.id ? { ...d, name: trimmed } : d)),
       );
       toast.success("Document renamed");
+    } catch {
+      toast.error("Failed to rename document");
     }
   };
 
   const handleReplace = (doc) => {
-    toast.info(`Select a new file to replace ${doc.name}`);
-  };
-
-  const handleDelete = (doc) => {
-    if (window.confirm(`Delete "${doc.name}"? This cannot be undone.`)) {
-      setDocuments((list) => list.filter((d) => d.id !== doc.id));
-      toast.success("Document deleted");
+    replaceTargetDocRef.current = doc;
+    if (replaceInputRef.current) {
+      replaceInputRef.current.value = "";
+      replaceInputRef.current.click();
     }
   };
 
-  const handleOpenMenu = (doc) => {
+  const handleReplaceFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    const targetDoc = replaceTargetDocRef.current;
+    if (!file || !targetDoc) return;
+    try {
+      const res = await documentService.replace(targetDoc.id, file);
+      const updatedRaw = unwrap(res);
+      const updated = mapBackendDoc(
+        updatedRaw && typeof updatedRaw === "object"
+          ? updatedRaw
+          : { ...targetDoc, original_name: file.name, file_size: file.size },
+        subjectNameMap,
+      );
+      setDocuments((list) =>
+        list.map((d) => (d.id === targetDoc.id ? updated : d)),
+      );
+      toast.success(`Replaced ${targetDoc.name}`);
+    } catch {
+      toast.error(`Failed to replace ${targetDoc.name}`);
+    } finally {
+      replaceTargetDocRef.current = null;
+    }
+  };
+
+  const handleDelete = async (doc) => {
+    if (!window.confirm(`Delete "${doc.name}"? This cannot be undone.`)) return;
+    try {
+      await documentService.remove(doc.id);
+      setDocuments((list) => list.filter((d) => d.id !== doc.id));
+      toast.success("Document deleted");
+    } catch {
+      toast.error("Failed to delete document");
+    }
+  };
+
+  const handleOpenMenu = (doc, event) => {
+    if (event?.currentTarget) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const x = Math.min(rect.right - 208, window.innerWidth - 220);
+      const y = Math.min(rect.bottom + 6, window.innerHeight - 280);
+      setMenuPosition({
+        x: Math.max(12, x),
+        y: Math.max(12, y),
+      });
+    } else {
+      setMenuPosition(null);
+    }
     setMenuDoc(doc);
     setMenuOpen(true);
   };
@@ -999,6 +1071,14 @@ export const LibraryPage = () => {
       animate="show"
       className="space-y-6"
     >
+      <input
+        ref={replaceInputRef}
+        type="file"
+        className="hidden"
+        accept=".pdf,.doc,.docx,.txt,.png,.jpg,.jpeg,.webp"
+        onChange={handleReplaceFileChange}
+      />
+
       <motion.div variants={item}>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
@@ -1006,8 +1086,9 @@ export const LibraryPage = () => {
               Document Library
             </h1>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              {documents.length} document{documents.length !== 1 && "s"}{" "}
-              organized and ready
+              {loading
+                ? "Loading documents..."
+                : `${documents.length} document${documents.length !== 1 ? "s" : ""} organized and ready`}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1113,7 +1194,7 @@ export const LibraryPage = () => {
               </button>
               {uniqueSubjects.map((subj) => {
                 const isActive = selectedSubjects.includes(subj);
-                const color = getSubjectColor(subj, storedSubjects);
+                const color = getSubjectColor(subj, subjects);
                 return (
                   <button
                     key={subj}
@@ -1140,7 +1221,6 @@ export const LibraryPage = () => {
                       style={{ backgroundColor: color }}
                       aria-hidden="true"
                     />
-
                     {subj}
                   </button>
                 );
@@ -1166,7 +1246,7 @@ export const LibraryPage = () => {
               <DocCardGrid
                 key={doc.id}
                 doc={doc}
-                subjects={storedSubjects}
+                subjects={subjects}
                 {...commonActions}
               />
             ))}
@@ -1182,7 +1262,7 @@ export const LibraryPage = () => {
               <DocRowList
                 key={doc.id}
                 doc={doc}
-                subjects={storedSubjects}
+                subjects={subjects}
                 {...commonActions}
               />
             ))}
@@ -1193,6 +1273,7 @@ export const LibraryPage = () => {
       <PreviewModal
         open={previewOpen}
         doc={previewDoc}
+        subjects={subjects}
         onClose={() => {
           setPreviewOpen(false);
           setPreviewDoc(null);
@@ -1203,9 +1284,11 @@ export const LibraryPage = () => {
       <ContextMenu
         open={menuOpen}
         doc={menuDoc}
+        position={menuPosition}
         onClose={() => {
           setMenuOpen(false);
           setMenuDoc(null);
+          setMenuPosition(null);
         }}
         onFavorite={handleToggleFavorite}
         onPreview={handlePreview}
@@ -1245,3 +1328,5 @@ const SelectDocSort = ({ value, onChange }) => {
     </div>
   );
 };
+
+export default LibraryPage;

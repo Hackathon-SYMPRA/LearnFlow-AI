@@ -15,12 +15,10 @@ from contextlib import asynccontextmanager
 
 from app.core.config import settings
 from app.db.mongodb import connect_to_mongo, close_mongo_connection
-# from app.db.chromadb import chroma_db
+from app.db.chromadb import chroma_db
 from app.core.ai import ai_provider
 from app.core.middleware import RequestLoggingMiddleware, SecurityHeadersMiddleware
 from app.core.exceptions import http_exception_handler, validation_exception_handler, global_exception_handler
-
-import os
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -28,7 +26,7 @@ async def lifespan(app: FastAPI):
     os.makedirs(settings.UPLOAD_DIRECTORY, exist_ok=True)
     os.makedirs(settings.CHROMADB_PATH, exist_ok=True)
     await connect_to_mongo()
-    # chroma_db.connect()
+    chroma_db.connect()
     ai_provider.initialize()
     yield
     # Shutdown logic
@@ -58,13 +56,11 @@ app.add_middleware(RequestLoggingMiddleware)
 # Set up CORS middleware
 if settings.ALLOWED_ORIGINS:
     origins = [str(origin) for origin in settings.ALLOWED_ORIGINS]
-    # If wildcard is used, we cannot use allow_credentials=True with allow_origins=["*"]
-    # So we use allow_origin_regex=".*" to safely echo the origin back, bypassing the browser restriction.
     if "*" in origins:
         app.add_middleware(
             CORSMiddleware,
-            allow_origin_regex=".*",
-            allow_credentials=True,
+            allow_origins=["*"],
+            allow_credentials=False,
             allow_methods=["*"],
             allow_headers=["*"],
         )

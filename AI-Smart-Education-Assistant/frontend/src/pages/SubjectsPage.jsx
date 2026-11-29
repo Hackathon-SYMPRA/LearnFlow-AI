@@ -1,11 +1,11 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useNavigate } from "react-router-dom";
 import {
   Plus,
   Search,
-  SortAsc,
   MoreVertical,
   Pencil,
   Trash2,
@@ -27,15 +27,15 @@ import {
   Eye,
   EyeOff,
 } from "lucide-react";
-import { STORAGE_KEYS, SUBJECT_COLORS, SUBJECT_ICONS } from "@/constants";
+import { ROUTES, SUBJECT_COLORS, SUBJECT_ICONS } from "@/constants";
 import { subjectSchema } from "@/utils/validation";
-import { useLocalStorage } from "@/hooks";
+import { subjectService, documentService } from "@/services";
 import { toast } from "@/components/ui/Toast";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input, Select, FormField } from "@/components/ui/Form";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { cn, generateId, formatRelativeTime } from "@/utils/format";
+import { cn, formatRelativeTime } from "@/utils/format";
 
 const iconMap = {
   BookOpen,
@@ -50,80 +50,23 @@ const iconMap = {
   Theater,
 };
 
-const getDemoSubjects = () => [
-  {
-    id: generateId(),
-    name: "Mathematics",
-    color: "#3B82F6",
-    icon: "Calculator",
-    documentCount: 8,
-    createdAt: new Date(Date.now() - 86400000 * 30).toISOString(),
-    lastUsedAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Physics",
-    color: "#8B5CF6",
-    icon: "Atom",
-    documentCount: 5,
-    createdAt: new Date(Date.now() - 86400000 * 25).toISOString(),
-    lastUsedAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Chemistry",
-    color: "#10B981",
-    icon: "FlaskConical",
-    documentCount: 6,
-    createdAt: new Date(Date.now() - 86400000 * 20).toISOString(),
-    lastUsedAt: new Date(Date.now() - 3600000 * 24).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Biology",
-    color: "#F59E0B",
-    icon: "Brain",
-    documentCount: 4,
-    createdAt: new Date(Date.now() - 86400000 * 15).toISOString(),
-    lastUsedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Computer Science",
-    color: "#F43F5E",
-    icon: "BookOpen",
-    documentCount: 12,
-    createdAt: new Date(Date.now() - 86400000 * 10).toISOString(),
-    lastUsedAt: new Date(Date.now() - 3600000 * 1).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "History",
-    color: "#6366F1",
-    icon: "History",
-    documentCount: 3,
-    createdAt: new Date(Date.now() - 86400000 * 8).toISOString(),
-    lastUsedAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "English Literature",
-    color: "#14B8A6",
-    icon: "Newspaper",
-    documentCount: 7,
-    createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-    lastUsedAt: new Date(Date.now() - 86400000 * 1).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Economics",
-    color: "#06B6D4",
-    icon: "LineChart",
-    documentCount: 2,
-    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-    lastUsedAt: undefined,
-  },
-];
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res;
+
+const mapSubject = (s, docCounts = {}) => {
+  const id = s.id || s._id;
+  const name = s.subject_name || s.name || "Untitled Subject";
+  const count =
+    docCounts[id] ?? docCounts[name] ?? Number(s.document_count ?? s.documentCount ?? 0);
+  return {
+    id,
+    name,
+    color: s.color || SUBJECT_COLORS[0],
+    icon: s.icon || "BookOpen",
+    documentCount: count,
+    createdAt: s.created_date || s.created_at || new Date().toISOString(),
+    lastUsedAt: s.updated_at || s.last_used_at || s.created_date,
+  };
+};
 
 const container = {
   hidden: { opacity: 0 },
@@ -144,9 +87,25 @@ const SubjectCard = ({
   onDelete,
   onSetColor,
   onSetIcon,
+  onOpen,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuContainerRef = useRef(null);
   const IconComponent = subject.icon ? iconMap[subject.icon] : BookOpen;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutside = (e) => {
+      if (
+        menuContainerRef.current &&
+        !menuContainerRef.current.contains(e.target)
+      ) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [menuOpen]);
 
   return (
     <motion.div variants={item} whileHover={{ y: -4 }}>
@@ -159,7 +118,8 @@ const SubjectCard = ({
         <div className="p-5">
           <div className="flex items-start justify-between mb-3">
             <div
-              className="flex h-12 w-12 items-center justify-center rounded-xl text-white shadow-sm"
+              onClick={() => onOpen(subject)}
+              className="flex h-12 w-12 items-center justify-center rounded-xl text-white shadow-sm cursor-pointer"
               style={{ backgroundColor: subject.color ?? SUBJECT_COLORS[0] }}
             >
               {IconComponent ? (
@@ -168,12 +128,14 @@ const SubjectCard = ({
                 <BookOpen className="h-6 w-6" aria-hidden="true" />
               )}
             </div>
-            <div className="relative">
+            <div className="relative" ref={menuContainerRef}>
               <button
                 type="button"
-                onClick={() => setMenuOpen((v) => !v)}
-                onBlur={() => setTimeout(() => setMenuOpen(false), 150)}
-                className="p-2 rounded-lg opacity-0 group-hover:opacity-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-opacity text-slate-500 dark:text-slate-400"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuOpen((v) => !v);
+                }}
+                className="p-2 rounded-lg opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-opacity text-slate-500 dark:text-slate-400"
                 aria-label={`Actions for ${subject.name}`}
               >
                 <MoreVertical className="h-4 w-4" />
@@ -186,8 +148,8 @@ const SubjectCard = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onRename(subject);
                       setMenuOpen(false);
+                      onRename(subject);
                     }}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
                     role="menuitem"
@@ -197,8 +159,8 @@ const SubjectCard = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onSetColor(subject);
                       setMenuOpen(false);
+                      onSetColor(subject);
                     }}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
                     role="menuitem"
@@ -208,8 +170,8 @@ const SubjectCard = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onSetIcon(subject);
                       setMenuOpen(false);
+                      onSetIcon(subject);
                     }}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300"
                     role="menuitem"
@@ -220,8 +182,8 @@ const SubjectCard = ({
                   <button
                     type="button"
                     onClick={() => {
-                      onDelete(subject);
                       setMenuOpen(false);
+                      onDelete(subject);
                     }}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm rounded-lg hover:bg-danger-50 dark:hover:bg-danger-950/30 text-danger-600 dark:text-danger-400"
                     role="menuitem"
@@ -232,7 +194,10 @@ const SubjectCard = ({
               )}
             </div>
           </div>
-          <h3 className="font-semibold text-slate-900 dark:text-slate-100 mb-1 truncate">
+          <h3
+            onClick={() => onOpen(subject)}
+            className="font-semibold text-slate-900 dark:text-slate-100 mb-1 truncate cursor-pointer hover:text-primary-600 dark:hover:text-primary-400 transition-colors"
+          >
             {subject.name}
           </h3>
           <div className="flex items-center justify-between mt-3">
@@ -343,9 +308,9 @@ const SubjectModal = ({ open, onClose, onSubmit, editing, mode }) => {
           </div>
 
           <form
-            onSubmit={handleSubmit((data) => {
-              onSubmit(data);
-              onClose();
+            onSubmit={handleSubmit(async (data) => {
+              const ok = await onSubmit(data);
+              if (ok !== false) onClose();
             })}
             className="space-y-5"
           >
@@ -515,10 +480,12 @@ const DeleteDialog = ({ open, subject, onConfirm, onCancel }) => {
 };
 
 export const SubjectsPage = () => {
-  const [subjects, setSubjects] = useLocalStorage(STORAGE_KEYS.SUBJECTS, []);
+  const navigate = useNavigate();
+  const [subjects, setSubjects] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState("name");
-  const [showEmpty, setShowEmpty] = useState(false);
+  const [showEmpty, setShowEmpty] = useState(true);
   const [carouselStart, setCarouselStart] = useState(0);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -529,10 +496,43 @@ export const SubjectsPage = () => {
   const [deletingSubject, setDeletingSubject] = useState(null);
 
   useEffect(() => {
-    if (subjects.length === 0) {
-      const demo = getDemoSubjects();
-      setSubjects(demo);
-    }
+    let active = true;
+    const loadSubjects = async () => {
+      setLoading(true);
+      try {
+        const [subjRes, docsRes] = await Promise.allSettled([
+          subjectService.list(),
+          documentService.list(),
+        ]);
+        if (!active) return;
+
+        const docCounts = {};
+        if (docsRes.status === "fulfilled") {
+          const docs = unwrap(docsRes.value);
+          if (Array.isArray(docs)) {
+            docs.forEach((d) => {
+              const key = d.subject_id || d.subject;
+              if (key) docCounts[key] = (docCounts[key] || 0) + 1;
+            });
+          }
+        }
+
+        if (subjRes.status === "fulfilled") {
+          const raw = unwrap(subjRes.value);
+          if (Array.isArray(raw)) {
+            setSubjects(raw.map((s) => mapSubject(s, docCounts)));
+          }
+        }
+      } catch {
+        if (active) toast.error("Failed to load subjects");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    loadSubjects();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const recentSubjects = useMemo(() => {
@@ -547,6 +547,9 @@ export const SubjectsPage = () => {
 
   const filteredSubjects = useMemo(() => {
     let list = subjects;
+    if (!showEmpty) {
+      list = list.filter((s) => (s.documentCount ?? 0) > 0);
+    }
     if (search.trim()) {
       const q = search.trim().toLowerCase();
       list = list.filter((s) => s.name.toLowerCase().includes(q));
@@ -563,7 +566,7 @@ export const SubjectsPage = () => {
       sorted.sort((a, b) => (b.documentCount ?? 0) - (a.documentCount ?? 0));
     }
     return sorted;
-  }, [subjects, search, sortBy]);
+  }, [subjects, search, sortBy, showEmpty]);
 
   const openCreate = () => {
     setEditingSubject(null);
@@ -589,40 +592,66 @@ export const SubjectsPage = () => {
     setModalOpen(true);
   };
 
-  const handleSubmit = (data) => {
-    if (modalMode === "create") {
-      const newSubject = {
-        id: generateId(),
-        name: data.name,
-        color: data.color,
-        icon: data.icon,
-        documentCount: 0,
-        createdAt: new Date().toISOString(),
-      };
-      setSubjects([newSubject, ...subjects]);
-      toast.success(`Subject "${data.name}" created`);
-    } else if (editingSubject) {
-      const updated = subjects.map((s) =>
-        s.id === editingSubject.id
-          ? {
-              ...s,
-              name: modalMode === "rename" ? data.name : s.name,
-              color: modalMode === "color" ? data.color : s.color,
-              icon: modalMode === "icon" ? data.icon : s.icon,
-            }
-          : s,
+  const handleOpenSubject = (subject) => {
+    navigate(ROUTES.library, { state: { subject: subject.name } });
+  };
+
+  const handleSubmit = async (data) => {
+    try {
+      if (modalMode === "create") {
+        const res = await subjectService.create({
+          subject_name: data.name,
+          color: data.color,
+          icon: data.icon,
+          document_count: 0,
+        });
+        const created = unwrap(res);
+        setSubjects((prev) => [mapSubject(created), ...prev]);
+        toast.success(`Subject "${data.name}" created`);
+      } else if (editingSubject) {
+        const patch = {};
+        if (modalMode === "rename") patch.subject_name = data.name;
+        if (modalMode === "color") patch.color = data.color;
+        if (modalMode === "icon") patch.icon = data.icon;
+
+        await subjectService.update(editingSubject.id, patch);
+        setSubjects((prev) =>
+          prev.map((s) =>
+            s.id === editingSubject.id
+              ? {
+                  ...s,
+                  name: modalMode === "rename" ? data.name : s.name,
+                  color: modalMode === "color" ? data.color : s.color,
+                  icon: modalMode === "icon" ? data.icon : s.icon,
+                  lastUsedAt: new Date().toISOString(),
+                }
+              : s,
+          ),
+        );
+        toast.success(`Subject "${editingSubject.name}" updated`);
+      }
+      return true;
+    } catch {
+      toast.error(
+        modalMode === "create"
+          ? "Failed to create subject"
+          : "Failed to update subject",
       );
-      setSubjects(updated);
-      toast.success(`Subject "${editingSubject.name}" updated`);
+      return false;
     }
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!deletingSubject) return;
-    setSubjects(subjects.filter((s) => s.id !== deletingSubject.id));
-    toast.success(`Subject "${deletingSubject.name}" deleted`);
-    setDeleteOpen(false);
-    setDeletingSubject(null);
+    try {
+      await subjectService.remove(deletingSubject.id);
+      setSubjects((prev) => prev.filter((s) => s.id !== deletingSubject.id));
+      toast.success(`Subject "${deletingSubject.name}" deleted`);
+      setDeleteOpen(false);
+      setDeletingSubject(null);
+    } catch {
+      toast.error(`Failed to delete "${deletingSubject.name}"`);
+    }
   };
 
   const carouselVisible = recentSubjects.slice(
@@ -671,9 +700,7 @@ export const SubjectsPage = () => {
                 { value: "date", label: "Sort: Date Created" },
                 { value: "count", label: "Sort: Document Count" },
               ]}
-            >
-              <SortAsc className="h-4 w-4" />
-            </Select>
+            />
             <Button
               variant="primary"
               leftIcon={<Plus className="h-4 w-4" />}
@@ -728,6 +755,13 @@ export const SubjectsPage = () => {
                 return (
                   <div
                     key={s.id}
+                    onClick={() => handleOpenSubject(s)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleOpenSubject(s);
+                      }
+                    }}
                     className="flex items-center gap-3 rounded-xl border border-slate-200 dark:border-slate-800 p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                     role="button"
                     tabIndex={0}
@@ -781,7 +815,11 @@ export const SubjectsPage = () => {
           </button>
         </div>
 
-        {filteredSubjects.length === 0 ? (
+        {loading ? (
+          <div className="py-12 text-center text-sm text-slate-400">
+            Loading subjects...
+          </div>
+        ) : filteredSubjects.length === 0 ? (
           <EmptyState
             icon={<FolderOpen className="h-8 w-8" />}
             title={search ? `No subjects match "${search}"` : "No subjects yet"}
@@ -812,6 +850,7 @@ export const SubjectsPage = () => {
               <SubjectCard
                 key={s.id}
                 subject={s}
+                onOpen={handleOpenSubject}
                 onRename={openRename}
                 onDelete={(subj) => {
                   setDeletingSubject(subj);
@@ -848,3 +887,5 @@ export const SubjectsPage = () => {
     </motion.div>
   );
 };
+
+export default SubjectsPage;

@@ -20,11 +20,12 @@ import {
   ChevronRight,
   LogOut,
 } from "lucide-react";
-import { STORAGE_KEYS, ROUTES } from "@/constants";
-import { cn, formatRelativeTime, generateId } from "@/utils/format";
+import { ROUTES } from "@/constants";
+import { cn, formatRelativeTime } from "@/utils/format";
 import { Button } from "@/components/ui/Button";
 import { useIsMobile } from "@/hooks";
 import { toast } from "@/components/ui/Toast";
+import { notificationService } from "@/services";
 
 const CATEGORIES = [
   { key: "all", label: "All" },
@@ -59,181 +60,48 @@ const COLOR_BY_TYPE = {
     "bg-warning-50 text-warning-600 dark:bg-warning-950/40 dark:text-warning-400",
 };
 
-const SEED_NOTIFICATIONS = [
-  {
-    id: generateId(),
-    type: "success",
-    title: "PDF uploaded successfully",
-    message: "Quantum_Mechanics_Ch4.pdf has been processed and indexed.",
-    read: false,
-    createdAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
-    subtype: "upload.completed",
-    category: "upload",
-    actionUrl: ROUTES.upload,
-  },
-  {
-    id: generateId(),
-    type: "error",
-    title: "File corrupted",
-    message:
-      "Corrupted_File.docx could not be processed. The file appears damaged.",
-    read: false,
-    createdAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
-    subtype: "upload.failed",
-    category: "upload",
-  },
-  {
-    id: generateId(),
-    type: "info",
-    title: "Quiz generated",
-    message: "10 MCQs ready from Calculus II Integration techniques.",
-    read: false,
-    createdAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
-    subtype: "quiz.generated",
-    category: "quiz",
-    actionUrl: ROUTES.quiz,
-  },
-  {
-    id: generateId(),
-    type: "info",
-    title: "Flashcards ready",
-    message:
-      "32 cards from Physics: Waves & Oscillations are ready for review.",
-    read: true,
-    createdAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
-    subtype: "flashcards.ready",
-    category: "flashcards",
-    actionUrl: ROUTES.flashcards,
-  },
-  {
-    id: generateId(),
-    type: "info",
-    title: "Your study plan is ready",
-    message: "A 7-day study plan for midterm preparation has been generated.",
-    read: true,
-    createdAt: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(),
-    subtype: "planner.generated",
-    category: "planner",
-    actionUrl: ROUTES.planner,
-  },
-  {
-    id: generateId(),
-    type: "success",
-    title: "AI answered your question",
-    message:
-      "Your question about Schrödinger equation has a new detailed response.",
-    read: true,
-    createdAt: new Date(Date.now() - 8 * 60 * 60 * 1000).toISOString(),
-    subtype: "ai.ready",
-    category: "ai",
-    actionUrl: ROUTES.chat,
-  },
-  {
-    id: generateId(),
-    type: "warning",
-    title: "Connection lost",
-    message:
-      "Working offline. Your data is preserved locally until reconnected.",
-    read: true,
-    createdAt: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-    subtype: "network.error",
-    category: "system",
-  },
-  {
-    id: generateId(),
-    type: "info",
-    title: "New login detected",
-    message: "Chrome on Windows · Pune, India · Just now",
-    read: true,
-    createdAt: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
-    subtype: "login.success",
-    category: "auth",
-  },
-];
-
-const SIMULATED_NEW = [
-  {
-    type: "success",
-    title: "AI Response Ready",
-    message: "Your follow-up question on organic reactions has been answered.",
-    subtype: "ai.ready",
-    category: "ai",
-    actionUrl: ROUTES.chat,
-  },
-  {
-    type: "info",
-    title: "Quiz Generated",
-    message: "New 12-question practice quiz on Linear Algebra ready.",
-    subtype: "quiz.generated",
-    category: "quiz",
-    actionUrl: ROUTES.quiz,
-  },
-  {
-    type: "success",
-    title: "Upload completed",
-    message: "Biology_Cell_Structure.pdf was processed successfully.",
-    subtype: "upload.completed",
-    category: "upload",
-    actionUrl: ROUTES.upload,
-  },
-];
+const normalizeNotif = (n) => ({
+  id: n.id || n._id,
+  type: n.category === "upload" ? "success" : "info",
+  title: n.title,
+  message: n.message,
+  read: Boolean(n.is_read ?? n.read),
+  createdAt: n.created_at || n.createdAt || new Date().toISOString(),
+  subtype: n.subtype || "",
+  category: n.category || "system",
+  actionUrl: n.action_url || n.actionUrl,
+});
 
 export const NotificationCenter = ({ open, onClose, triggerRef }) => {
   const navigate = useNavigate();
   const isMobile = useIsMobile();
   const panelRef = useRef(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
-
-  const [notifications, setNotifications] = useState(() => {
-    try {
-      const stored = localStorage.getItem(STORAGE_KEYS.NOTIFICATIONS);
-      if (stored) return JSON.parse(stored);
-    } catch {
-      // ignore
-    }
-    return SEED_NOTIFICATIONS;
-  });
-
+  const [notifications, setNotifications] = useState([]);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
-  const [hasNewUnread, setHasNewUnread] = useState(false);
+
+  const loadNotifications = async () => {
+    try {
+      const res = await notificationService.list();
+      const list = Array.isArray(res?.data) ? res.data.map(normalizeNotif) : [];
+      setNotifications(list);
+    } catch {
+      // keep existing state on transient errors
+    }
+  };
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.NOTIFICATIONS,
-        JSON.stringify(notifications),
-      );
-    } catch {
-      // ignore
+    if (open) {
+      loadNotifications();
     }
-  }, [notifications]);
+  }, [open]);
 
   useEffect(() => {
     if (!open && deleteConfirmId) {
       setDeleteConfirmId(null);
     }
   }, [open, deleteConfirmId]);
-
-  useEffect(() => {
-    if (open) {
-      setHasNewUnread(false);
-      return;
-    }
-    const interval = setInterval(() => {
-      const pick =
-        SIMULATED_NEW[Math.floor(Math.random() * SIMULATED_NEW.length)];
-      const newNotif = {
-        ...pick,
-        id: generateId(),
-        createdAt: new Date().toISOString(),
-        read: false,
-      };
-      setNotifications((prev) => [newNotif, ...prev]);
-      setHasNewUnread(true);
-    }, 90000);
-    return () => clearInterval(interval);
-  }, [open]);
 
   useEffect(() => {
     const handler = (e) => {
@@ -268,26 +136,54 @@ export const NotificationCenter = ({ open, onClose, triggerRef }) => {
     });
   }, [notifications, category, search]);
 
-  const markAllRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    toast.success("All notifications marked as read");
+  const emitUpdated = () => {
+    window.dispatchEvent(new Event("notifications-updated"));
   };
 
-  const clearAll = () => {
-    setNotifications([]);
-    toast.success("All notifications cleared");
+  const markAllRead = async () => {
+    try {
+      await notificationService.markAllRead();
+      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+      emitUpdated();
+      toast.success("All notifications marked as read");
+    } catch {
+      toast.error("Failed to mark notifications as read");
+    }
   };
 
-  const toggleRead = (id) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: !n.read } : n)),
-    );
+  const clearAll = async () => {
+    try {
+      await notificationService.clearAll();
+      setNotifications([]);
+      emitUpdated();
+      toast.success("All notifications cleared");
+    } catch {
+      toast.error("Failed to clear notifications");
+    }
   };
 
-  const deleteNotif = (id) => {
-    setNotifications((prev) => prev.filter((n) => n.id !== id));
-    setDeleteConfirmId(null);
-    toast.success("Notification deleted");
+  const toggleRead = async (id) => {
+    try {
+      await notificationService.markRead(id);
+      setNotifications((prev) =>
+        prev.map((n) => (n.id === id ? { ...n, read: true } : n)),
+      );
+      emitUpdated();
+    } catch {
+      toast.error("Failed to update notification");
+    }
+  };
+
+  const deleteNotif = async (id) => {
+    try {
+      await notificationService.remove(id);
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      setDeleteConfirmId(null);
+      emitUpdated();
+      toast.success("Notification deleted");
+    } catch {
+      toast.error("Failed to delete notification");
+    }
   };
 
   const handleAction = (n) => {
@@ -374,7 +270,14 @@ export const NotificationCenter = ({ open, onClose, triggerRef }) => {
       case "login.success":
         return (
           <div className="flex gap-2">
-            <Button size="sm" variant="outline">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                navigate(ROUTES.settings);
+                onClose();
+              }}
+            >
               Details
             </Button>
             <Button
@@ -558,7 +461,7 @@ export const NotificationCenter = ({ open, onClose, triggerRef }) => {
                           COLOR_BY_TYPE[n.type],
                         )}
                       >
-                        <Icon className="h-4.5 w-4.5" />
+                        <Icon className="h-4 w-4" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-start justify-between gap-2">

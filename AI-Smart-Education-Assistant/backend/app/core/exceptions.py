@@ -1,8 +1,11 @@
+import logging
 from fastapi import Request, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.schemas.response import ErrorResponse
+
+logger = logging.getLogger(__name__)
 
 async def http_exception_handler(request: Request, exc: StarletteHTTPException):
     error_response = ErrorResponse(
@@ -38,14 +41,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     )
 
 async def global_exception_handler(request: Request, exc: Exception):
-    import traceback
+    request_id = getattr(request.state, "request_id", None)
+    logger.exception(f"Unhandled exception (request_id={request_id}): {exc}")
     error_response = ErrorResponse(
         status="error",
         error="InternalServerError",
-        message=f"{str(exc)} | {traceback.format_exc()}",
-        request_id=getattr(request.state, "request_id", None)
+        message="An unexpected internal server error occurred.",
+        request_id=request_id
     )
-    # In production, log the full exception here.
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content=error_response.model_dump(mode="json")

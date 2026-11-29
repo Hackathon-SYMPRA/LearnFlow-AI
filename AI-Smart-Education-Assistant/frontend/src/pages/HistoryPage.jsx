@@ -61,7 +61,7 @@ export const HistoryPage = () => {
   const getPreview = (session) => {
     if (session.messages && session.messages.length > 0) {
       const lastMsg = session.messages[session.messages.length - 1];
-      return lastMsg.content || "";
+      return typeof lastMsg?.content === "string" ? lastMsg.content : "";
     }
     return "No messages yet";
   };
@@ -149,8 +149,9 @@ export const HistoryPage = () => {
             <ul className="divide-y divide-slate-200 dark:divide-slate-800">
               {filtered.map((session) => (
                 <li key={session.id || session._id}>
-                  <button
-                    type="button"
+                  <div
+                    role="button"
+                    tabIndex={0}
                     onClick={() => {
                       const id = session.id || session._id;
                       if (session.chat_type === "Teacher") {
@@ -159,7 +160,14 @@ export const HistoryPage = () => {
                         navigate(`/chat/${id}`);
                       }
                     }}
-                    className="w-full flex items-center gap-4 py-4 text-left first:pt-0 last:pb-0 hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded-xl px-2 transition-colors"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        const id = session.id || session._id;
+                        navigate(session.chat_type === "Teacher" ? `/ai-teacher/${id}` : `/chat/${id}`);
+                      }
+                    }}
+                    className="w-full flex items-center gap-4 py-4 text-left first:pt-0 last:pb-0 hover:bg-slate-50 dark:hover:bg-slate-800/50 rounded-xl px-2 transition-colors cursor-pointer"
                   >
                     <div className={cn(
                       "flex h-11 w-11 shrink-0 items-center justify-center rounded-xl dark:bg-opacity-40",
@@ -202,7 +210,7 @@ export const HistoryPage = () => {
                       </Button>
                       <ChevronRight className="h-4 w-4 text-slate-400" />
                     </div>
-                  </button>
+                  </div>
                 </li>
               ))}
             </ul>

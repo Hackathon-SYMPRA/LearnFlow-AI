@@ -1,3 +1,4 @@
+from typing import Optional
 from pydantic import BaseModel
 
 class Token(BaseModel):
@@ -6,6 +7,7 @@ class Token(BaseModel):
     token_type: str = "bearer"
 
 class TokenPayload(BaseModel):
-    sub: str = None
-    exp: int = None
-    type: str = None
+    sub: Optional[str] = None
+    exp: Optional[int] = None
+    type: Optional[str] = None
+    jti: Optional[str] = None

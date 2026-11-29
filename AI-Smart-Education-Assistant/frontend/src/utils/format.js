@@ -43,15 +43,16 @@ export const formatRelativeTime = (date) => {
 };
 
 export const formatFileSize = (bytes) => {
-  if (bytes === 0) return "0 B";
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0) return "0 B";
   const k = 1024;
   const sizes = ["B", "KB", "MB", "GB", "TB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
   const value = parseFloat((bytes / Math.pow(k, i)).toFixed(2));
   return value + " " + sizes[i];
 };
 
 export const formatDuration = (minutes) => {
+  if (typeof minutes !== "number" || !Number.isFinite(minutes) || minutes < 0) return "0 min";
   if (minutes < 60) return minutes + " min";
   const hours = Math.floor(minutes / 60);
   const mins = minutes % 60;
@@ -59,7 +60,7 @@ export const formatDuration = (minutes) => {
 };
 
 export const formatPercentage = (value, total) => {
-  if (total === 0) return "0%";
+  if (!total || total === 0) return "0%";
   return Math.round((value / total) * 100) + "%";
 };
 
@@ -85,18 +86,27 @@ export const generateId = () => {
 };
 
 export const truncateText = (text, maxLength) => {
+  if (!text || typeof text !== "string") return "";
   if (text.length <= maxLength) return text;
   return text.slice(0, maxLength).trim() + "...";
 };
 
 export const capitalize = (str) => {
+  if (!str || typeof str !== "string") return "";
   return str.charAt(0).toUpperCase() + str.slice(1);
 };
 
 export function debounce(fn, delay) {
   let timeoutId = null;
-  return function (...args) {
+  const debounced = function (...args) {
     if (timeoutId !== null) clearTimeout(timeoutId);
     timeoutId = setTimeout(() => fn.apply(this, args), delay);
   };
+  debounced.cancel = () => {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+  };
+  return debounced;
 }

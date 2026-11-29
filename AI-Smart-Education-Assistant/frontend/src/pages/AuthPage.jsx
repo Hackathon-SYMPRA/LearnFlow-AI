@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback, Suspense, lazy, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
+import { motion, AnimatePresence, useMotionValue, useTransform } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import confetti from "canvas-confetti";
@@ -22,36 +22,43 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "@/contexts/AuthContext";
+import { useTheme } from "@/contexts/ThemeContext";
 import { loginSchema, registerSchema } from "@/utils/validation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Form";
 import { ROUTES } from "@/constants";
 import { cn } from "@/utils/format";
 
-// Import ultra-premium components
 import AuthBackground from "@/components/auth/AuthBackground";
 const AICharacter3D = lazy(() => import("@/components/auth/AICharacter3D"));
 
-// Custom Web Audio API Sound Generator
+let sharedAudioCtx = null;
 const playSound = (type) => {
   try {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    const ctx = new AudioContext();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    if (!sharedAudioCtx || sharedAudioCtx.state === "closed") {
+      sharedAudioCtx = new AudioCtx();
+    }
+    if (sharedAudioCtx.state === "suspended") {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    const ctx = sharedAudioCtx;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
 
-    if (type === 'click') {
-      osc.type = 'sine';
+    if (type === "click") {
+      osc.type = "sine";
       osc.frequency.setValueAtTime(600, ctx.currentTime);
       osc.frequency.exponentialRampToValueAtTime(300, ctx.currentTime + 0.1);
       gain.gain.setValueAtTime(0.1, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.1);
       osc.start();
       osc.stop(ctx.currentTime + 0.1);
-    } else if (type === 'success') {
-      osc.type = 'triangle';
+    } else if (type === "success") {
+      osc.type = "triangle";
       osc.frequency.setValueAtTime(400, ctx.currentTime);
       osc.frequency.setValueAtTime(600, ctx.currentTime + 0.1);
       osc.frequency.setValueAtTime(800, ctx.currentTime + 0.2);
@@ -60,8 +67,8 @@ const playSound = (type) => {
       gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.4);
       osc.start();
       osc.stop(ctx.currentTime + 0.4);
-    } else if (type === 'error') {
-      osc.type = 'sawtooth';
+    } else if (type === "error") {
+      osc.type = "sawtooth";
       osc.frequency.setValueAtTime(150, ctx.currentTime);
       osc.frequency.exponentialRampToValueAtTime(100, ctx.currentTime + 0.3);
       gain.gain.setValueAtTime(0.2, ctx.currentTime);
@@ -89,9 +96,12 @@ const GitHubIcon = () => (
 export const AuthPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { login, register, isAuthenticated, isLoading } = useAuth();
+  const { login, register } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   
-  const [mode, setMode] = useState("login");
+  const [mode, setMode] = useState(() =>
+    location.pathname.includes("/register") ? "register" : "login",
+  );
   const [showLoginPw, setShowLoginPw] = useState(false);
   const [showRegPw, setShowRegPw] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -99,50 +109,55 @@ export const AuthPage = () => {
   const [networkError, setNetworkError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
 
-  // Settings
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [theme, setTheme] = useState("dark"); // Dark by default as per prompt
 
-  // Orb State and Tracking
   const [orbState, setOrbState] = useState("idle");
+  const orbStateRef = useRef(orbState);
+  useEffect(() => {
+    orbStateRef.current = orbState;
+  }, [orbState]);
+
   const [speechMsg, setSpeechMsg] = useState("");
   const [mousePos, setMousePos] = useState({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
   const [cardShake, setCardShake] = useState(false);
   const [isSubmittingForm, setIsSubmittingForm] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
 
-  // 3D Card Hover Effect
   const cardX = useMotionValue(0);
   const cardY = useMotionValue(0);
   const cardRotateX = useTransform(cardY, [-300, 300], [10, -10]);
   const cardRotateY = useTransform(cardX, [-300, 300], [-10, 10]);
 
-  // Typewriter text
   const features = ["AI Friend", "Voice Viva", "PDF Summarizer", "Quiz Generator", "Flashcards", "Study Planner"];
   const [featureIndex, setFeatureIndex] = useState(0);
 
   useEffect(() => {
-    // Initial greeting
+    setMode(location.pathname.includes("/register") ? "register" : "login");
+  }, [location.pathname]);
+
+  useEffect(() => {
     const hour = new Date().getHours();
     let greeting = "Good evening";
     if (hour < 12) greeting = "Good morning";
     else if (hour < 18) greeting = "Good afternoon";
     
     setSpeechMsg(`${greeting}! Welcome back. Ready to learn?`);
-    setTimeout(() => {
-      if (orbState === "idle") setSpeechMsg("");
+    const greetTimer = setTimeout(() => {
+      if (orbStateRef.current === "idle") setSpeechMsg("");
     }, 5000);
 
     const featureInterval = setInterval(() => {
       setFeatureIndex((prev) => (prev + 1) % features.length);
     }, 2500);
 
-    return () => clearInterval(featureInterval);
-  }, []);
+    return () => {
+      clearTimeout(greetTimer);
+      clearInterval(featureInterval);
+    };
+  }, [features.length]);
 
   const handleMouseMove = useCallback((e) => {
     setMousePos({ x: e.clientX, y: e.clientY });
-    // Update card tilt relative to center of screen
     const centerX = window.innerWidth / 2;
     const centerY = window.innerHeight / 2;
     cardX.set(e.clientX - centerX);
@@ -153,14 +168,6 @@ export const AuthPage = () => {
     window.addEventListener("mousemove", handleMouseMove);
     return () => window.removeEventListener("mousemove", handleMouseMove);
   }, [handleMouseMove]);
-
-  useEffect(() => {
-    if (theme === 'dark') {
-      document.documentElement.classList.add('dark');
-    } else {
-      document.documentElement.classList.remove('dark');
-    }
-  }, [theme]);
 
   const loginForm = useForm({
     resolver: zodResolver(loginSchema),
@@ -295,7 +302,7 @@ export const AuthPage = () => {
           {soundEnabled ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
         </button>
         <button 
-          onClick={() => { setTheme(theme === 'dark' ? 'light' : 'dark'); if(soundEnabled) playSound('click'); }}
+          onClick={() => { toggleTheme(); if(soundEnabled) playSound('click'); }}
           className={`p-2 rounded-full backdrop-blur-md transition-colors ${theme === 'dark' ? 'bg-slate-800/50 hover:bg-slate-700/50 text-slate-300' : 'bg-white/80 hover:bg-slate-200 text-slate-700 shadow-sm'}`}
           title="Toggle Theme"
         >
@@ -391,13 +398,13 @@ export const AuthPage = () => {
               {networkError && (
                 <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="mb-6 rounded-xl border border-danger-500/30 bg-danger-500/10 p-4 flex items-start gap-3">
                   <AlertTriangle className="h-5 w-5 text-danger-500 shrink-0 mt-0.5" />
-                  <p className="text-sm text-danger-200">{String(networkError)}</p>
+                  <p className="text-sm text-danger-700 dark:text-danger-200">{String(networkError)}</p>
                 </motion.div>
               )}
               {successMessage && (
                 <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }} className="mb-6 rounded-xl border border-success-500/30 bg-success-500/10 p-4 flex items-start gap-3">
                   <CheckCircle2 className="h-5 w-5 text-success-500 shrink-0 mt-0.5" />
-                  <p className="text-sm text-success-200">{successMessage}</p>
+                  <p className="text-sm text-success-700 dark:text-success-200">{successMessage}</p>
                 </motion.div>
               )}
             </AnimatePresence>

@@ -22,7 +22,7 @@ export const TextSkeleton = ({
       {Array.from({ length: lines }).map((_, i) => (
         <Skeleton
           key={i}
-          className={cn("h-4", i === lines - 1 && `w-[${lastLineWidth}]`)}
+          className="h-4"
           style={{ width: i === lines - 1 ? lastLineWidth : "100%" }}
         />
       ))}

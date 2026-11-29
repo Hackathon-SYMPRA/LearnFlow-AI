@@ -30,12 +30,18 @@ class BaseRepository(Generic[ModelType]):
         filters: Optional[Dict[str, Any]] = None,
         sort: Optional[List[tuple]] = None
     ) -> List[ModelType]:
+        if limit <= 0:
+            return []
         collection = self._get_collection()
-        query = {"user_id": user_id}
+        query: Dict[str, Any] = {}
         if filters:
-            query.update(filters)
+            safe_filters = dict(filters)
+            safe_filters.pop("user_id", None)
+            safe_filters.pop("_id", None)
+            query.update(safe_filters)
+        query["user_id"] = user_id
             
-        cursor = collection.find(query).skip(skip).limit(limit)
+        cursor = collection.find(query).skip(max(0, skip)).limit(limit)
         if sort:
             cursor = cursor.sort(sort)
             
@@ -46,40 +52,58 @@ class BaseRepository(Generic[ModelType]):
         collection = self._get_collection()
         now = datetime.now(timezone.utc)
         
-        obj_dict = obj_in.model_dump(exclude_unset=True)
+        obj_dict = obj_in.model_dump()
+        obj_dict.pop("id", None)
+        obj_dict.pop("_id", None)
         obj_dict["_id"] = str(uuid.uuid4())
         obj_dict["user_id"] = user_id
         
-        # Remove any existing ID to prevent overriding
-        if "id" in obj_dict:
-            obj_dict.pop("id")
-            
-        obj_dict["created_at"] = now
-        obj_dict["updated_at"] = now
-        
-        # Also handle specific fields from PRDs like 'created_date'
-        if not "created_date" in obj_dict:
+        model_fields = getattr(self.model, "model_fields", {})
+        if "created_at" in model_fields and obj_dict.get("created_at") is None:
+            obj_dict["created_at"] = now
+        if "updated_at" in model_fields and obj_dict.get("updated_at") is None:
+            obj_dict["updated_at"] = now
+        if "created_date" in model_fields and obj_dict.get("created_date") is None:
             obj_dict["created_date"] = now
             
         await collection.insert_one(obj_dict)
         return self.model(**obj_dict)
 
-    async def update(self, id: str, obj_in: Dict[str, Any]) -> Optional[ModelType]:
+    async def update(
+        self,
+        id: str,
+        obj_in: Dict[str, Any],
+        user_id: Optional[str] = None,
+    ) -> Optional[ModelType]:
         collection = self._get_collection()
         
-        update_data = obj_in.copy()
+        update_data = dict(obj_in)
+        update_data.pop("_id", None)
+        update_data.pop("id", None)
+        update_data.pop("user_id", None)
         if not update_data:
             return await self.get_by_id(id)
             
-        update_data["updated_at"] = datetime.now(timezone.utc)
+        model_fields = getattr(self.model, "model_fields", {})
+        if "updated_at" in model_fields:
+            update_data["updated_at"] = datetime.now(timezone.utc)
         
-        await collection.update_one(
-            {"_id": id},
+        query: Dict[str, Any] = {"_id": id}
+        if user_id is not None:
+            query["user_id"] = user_id
+
+        result = await collection.update_one(
+            query,
             {"$set": update_data}
         )
+        if user_id is not None and result.matched_count == 0:
+            return None
         return await self.get_by_id(id)
 
-    async def delete(self, id: str) -> bool:
+    async def delete(self, id: str, user_id: Optional[str] = None) -> bool:
         collection = self._get_collection()
-        result = await collection.delete_one({"_id": id})
+        query: Dict[str, Any] = {"_id": id}
+        if user_id is not None:
+            query["user_id"] = user_id
+        result = await collection.delete_one(query)
         return result.deleted_count > 0

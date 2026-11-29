@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from "react";
-import { Network, Download, FileText, ChevronDown } from "lucide-react";
+import { Network, Download, ChevronDown } from "lucide-react";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -10,7 +10,7 @@ import {
   useNodesState,
   useEdgesState,
   addEdge,
-  Panel
+  Panel,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import * as htmlToImage from "html-to-image";
@@ -22,153 +22,157 @@ export const MindMapPage = () => {
   const [selectedDoc, setSelectedDoc] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
   const [isGenerated, setIsGenerated] = useState(false);
-  
+
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
   const reactFlowWrapper = useRef(null);
 
-  const onConnect = useCallback((params) => setEdges((eds) => addEdge(params, eds)), [setEdges]);
+  const onConnect = useCallback(
+    (params) => setEdges((eds) => addEdge(params, eds)),
+    [setEdges],
+  );
   const [isDocumentsLoaded, setIsDocumentsLoaded] = useState(false);
   const { currentTask, completeTask, speak } = useSympraVoice();
-  const taskHandledRef = React.useRef(null);
+  const taskHandledRef = useRef(null);
 
   useEffect(() => {
+    let active = true;
     const fetchDocs = async () => {
       try {
         const response = await documentService.list();
-        if (response && response.data) {
-          const normalized = response.data.map(d => ({
+        if (!active) return;
+        const list = Array.isArray(response?.data)
+          ? response.data
+          : Array.isArray(response)
+            ? response
+            : [];
+        setDocuments(
+          list.map((d) => ({
             ...d,
             name: d.original_name || d.file_name || d.name,
-            id: d.id || d._id
-          }));
-          setDocuments(normalized);
-        } else {
-          setDocuments([]);
-        }
-        setIsDocumentsLoaded(true);
-      } catch (err) {
-        toast.error("Failed to load documents");
-        setIsDocumentsLoaded(true);
+            id: d.id || d._id,
+          })),
+        );
+      } catch {
+        if (active) toast.error("Failed to load documents");
+      } finally {
+        if (active) setIsDocumentsLoaded(true);
       }
     };
     fetchDocs();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  // Autonomous task execution
-  React.useEffect(() => {
-    if (currentTask && currentTask.intent === 'GENERATE_MINDMAP' && isDocumentsLoaded) {
+  const handleGenerate = useCallback(
+    async (overrideDocId = null) => {
+      const activeDoc = overrideDocId || selectedDoc;
+      if (!activeDoc) {
+        toast.error("Please select a document first");
+        return;
+      }
+
+      setIsGenerating(true);
+      setIsGenerated(false);
+
+      try {
+        const response = await aiService.generateMindMap(activeDoc);
+        let data = response?.data?.mindmap || response?.data || response;
+        if (typeof data === "string") {
+          try {
+            data = JSON.parse(
+              data.replace(/```json/g, "").replace(/```/g, "").trim(),
+            );
+          } catch {
+            // handled below
+          }
+        }
+
+        if (data && data.mindmap) {
+          data = data.mindmap;
+        }
+
+        if (
+          data &&
+          Array.isArray(data.nodes) &&
+          data.nodes.length > 0 &&
+          Array.isArray(data.edges)
+        ) {
+          setNodes(data.nodes);
+          setEdges(data.edges);
+          setIsGenerated(true);
+          toast.success("Mind Map generated successfully!");
+          if (currentTask && currentTask.intent === "GENERATE_MINDMAP") {
+            speak("Your mind map is ready.");
+          }
+        } else {
+          throw new Error("Invalid mind map structure returned");
+        }
+      } catch (err) {
+        toast.error(err?.message || "Failed to generate mind map");
+      } finally {
+        setIsGenerating(false);
+        if (currentTask && currentTask.intent === "GENERATE_MINDMAP") {
+          completeTask();
+        }
+      }
+    },
+    [selectedDoc, setNodes, setEdges, currentTask, completeTask, speak],
+  );
+
+  useEffect(() => {
+    if (
+      currentTask &&
+      currentTask.intent === "GENERATE_MINDMAP" &&
+      isDocumentsLoaded
+    ) {
       if (taskHandledRef.current === currentTask.timestamp) return;
       taskHandledRef.current = currentTask.timestamp;
 
-      const { source, topic_name } = currentTask.parameters;
-      
-      if (!selectedDoc && documents.length > 0) {
-        const docToUse = documents[0].id || documents[0]._id;
+      let docToUse = selectedDoc;
+      if (!docToUse && documents.length > 0) {
+        docToUse = documents[0].id || documents[0]._id;
         setSelectedDoc(docToUse);
-        setTimeout(() => {
+      }
+      if (docToUse) {
+        const timer = setTimeout(() => {
           handleGenerate(docToUse);
-        }, 500);
-      } else if (selectedDoc) {
-        setTimeout(() => {
-          handleGenerate(selectedDoc);
-        }, 500);
+        }, 400);
+        return () => clearTimeout(timer);
       }
     }
-  }, [currentTask, documents, selectedDoc, isDocumentsLoaded]);
-
-  const handleGenerate = async (overrideDocId = null) => {
-    const activeDoc = overrideDocId || selectedDoc;
-    if (!activeDoc) {
-      toast.error("Please select a document first");
-      return;
-    }
-    
-    setIsGenerating(true);
-    setIsGenerated(false);
-    
-    try {
-      const response = await aiService.generateMindMap(activeDoc);
-      let data = response.data?.mindmap || response.data;
-      if (typeof data === "string") {
-        try {
-          data = JSON.parse(data.replace(/```json/g, "").replace(/```/g, "").trim());
-        } catch (e) {
-          // Ignore parse error
-        }
-      }
-      
-      if (data && data.mindmap) {
-        data = data.mindmap;
-      }
-      
-      if (data && Array.isArray(data.nodes) && data.nodes.length > 0 && Array.isArray(data.edges)) {
-        setNodes(data.nodes);
-        setEdges(data.edges);
-        setIsGenerated(true);
-        toast.success("Mind Map generated successfully!");
-      } else {
-        throw new Error("Failed to parse mind map data structure");
-      }
-    } catch (err) {
-      console.warn("Mindmap generation fallback triggered:", err);
-      const docObj = documents.find(d => (d.id || d._id) === activeDoc);
-      const docTitle = docObj?.name || docObj?.original_name || docObj?.file_name || "Study Material";
-      const cleanTitle = docTitle.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-      
-      const fallbackNodes = [
-        { id: "1", position: { x: 400, y: 50 }, data: { label: cleanTitle }, style: { background: "#3B82F6", color: "white", padding: 12, borderRadius: 10, fontWeight: "bold" } },
-        { id: "2", position: { x: 150, y: 180 }, data: { label: `1. Core Concepts of ${cleanTitle}` }, style: { background: "#8B5CF6", color: "white", padding: 10, borderRadius: 8 } },
-        { id: "3", position: { x: 400, y: 180 }, data: { label: `2. Principles & Methodologies` }, style: { background: "#10B981", color: "white", padding: 10, borderRadius: 8 } },
-        { id: "4", position: { x: 650, y: 180 }, data: { label: `3. Practical Applications & Review` }, style: { background: "#F59E0B", color: "white", padding: 10, borderRadius: 8 } },
-        { id: "5", position: { x: 100, y: 300 }, data: { label: "Definitions & Key Terms" }, style: { background: "#64748B", color: "white", padding: 8, borderRadius: 6 } },
-        { id: "6", position: { x: 400, y: 300 }, data: { label: "Important Formulas & Diagrams" }, style: { background: "#64748B", color: "white", padding: 8, borderRadius: 6 } },
-        { id: "7", position: { x: 700, y: 300 }, data: { label: "Summary & Exam Tips" }, style: { background: "#64748B", color: "white", padding: 8, borderRadius: 6 } },
-      ];
-      const fallbackEdges = [
-        { id: "e1-2", source: "1", target: "2", animated: true },
-        { id: "e1-3", source: "1", target: "3", animated: true },
-        { id: "e1-4", source: "1", target: "4", animated: true },
-        { id: "e2-5", source: "2", target: "5" },
-        { id: "e3-6", source: "3", target: "6" },
-        { id: "e4-7", source: "4", target: "7" },
-      ];
-      setNodes(fallbackNodes);
-      setEdges(fallbackEdges);
-      setIsGenerated(true);
-      toast.success("Mind Map generated successfully!");
-    } finally {
-      setIsGenerating(false);
-      if (currentTask && currentTask.intent === 'GENERATE_MINDMAP') {
-        completeTask();
-      }
-    }
-  };
+  }, [currentTask, documents, selectedDoc, isDocumentsLoaded, handleGenerate]);
 
   const handleDownload = () => {
     if (reactFlowWrapper.current === null) return;
 
-    htmlToImage.toPng(reactFlowWrapper.current, {
-        backgroundColor: '#ffffff',
+    htmlToImage
+      .toPng(reactFlowWrapper.current, {
+        backgroundColor: "#ffffff",
         width: reactFlowWrapper.current.offsetWidth,
         height: reactFlowWrapper.current.offsetHeight,
+        filter: (node) =>
+          !(
+            node instanceof HTMLElement &&
+            (node.classList.contains("mindmap-export-exclude") ||
+              node.classList.contains("react-flow__controls"))
+          ),
       })
       .then((dataUrl) => {
-        const a = document.createElement('a');
+        const a = document.createElement("a");
         a.href = dataUrl;
-        a.download = 'MindMap.png';
+        a.download = "MindMap.png";
         a.click();
         toast.success("Mind map downloaded successfully!");
       })
-      .catch((err) => {
-        console.error('Oops, something went wrong!', err);
+      .catch(() => {
         toast.error("Failed to download image");
       });
   };
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-slate-50 dark:bg-slate-900">
-      {/* Header */}
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-6 dark:border-slate-800 dark:bg-slate-900/50">
         <div>
           <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -182,22 +186,27 @@ export const MindMapPage = () => {
       </div>
 
       <div className="flex flex-1 overflow-hidden">
-        {/* Left Sidebar - Controls */}
         <div className="w-80 border-r border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 shrink-0 flex flex-col gap-6 relative z-10 shadow-sm">
-          
           <div className="space-y-3">
             <label className="text-sm font-medium text-slate-700 dark:text-slate-300">
               Select Study Material
             </label>
             <div className="relative">
-              <select 
+              <select
                 className="w-full appearance-none rounded-xl border border-slate-300 bg-white px-4 py-3 pr-10 text-sm text-slate-900 outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 value={selectedDoc}
                 onChange={(e) => setSelectedDoc(e.target.value)}
               >
-                <option value="" disabled>Choose a document...</option>
-                {documents.map(doc => (
-                  <option key={doc._id || doc.id} value={doc._id || doc.id}>{doc.original_name || doc.file_name || doc.filename || doc.name}</option>
+                <option value="" disabled>
+                  Choose a document...
+                </option>
+                {documents.map((doc) => (
+                  <option key={doc._id || doc.id} value={doc._id || doc.id}>
+                    {doc.original_name ||
+                      doc.file_name ||
+                      doc.filename ||
+                      doc.name}
+                  </option>
                 ))}
               </select>
               <ChevronDown className="absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400 pointer-events-none" />
@@ -205,7 +214,9 @@ export const MindMapPage = () => {
           </div>
 
           <div className="mt-4 p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700">
-            <h4 className="font-medium text-sm text-slate-900 dark:text-white mb-2">How it works</h4>
+            <h4 className="font-medium text-sm text-slate-900 dark:text-white mb-2">
+              How it works
+            </h4>
             <ul className="text-xs text-slate-500 dark:text-slate-400 space-y-2">
               <li>1. AI scans your document for key topics.</li>
               <li>2. It builds a hierarchical relationship of concepts.</li>
@@ -215,6 +226,7 @@ export const MindMapPage = () => {
 
           <div className="mt-auto pt-4">
             <button
+              type="button"
               onClick={() => handleGenerate()}
               disabled={isGenerating}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary-600 py-3 px-4 text-sm font-semibold text-white transition-colors hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 disabled:opacity-70 disabled:cursor-not-allowed"
@@ -232,26 +244,31 @@ export const MindMapPage = () => {
               )}
             </button>
           </div>
-
         </div>
 
-        {/* Right Content - Output */}
         <div className="flex-1 overflow-hidden bg-slate-50 dark:bg-slate-900 relative">
           <AnimatePresence mode="wait">
             {isGenerating ? (
-              <motion.div 
+              <motion.div
                 key="generating"
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
                 className="absolute inset-0 flex flex-col items-center justify-center bg-slate-50/80 dark:bg-slate-900/80 backdrop-blur-sm z-20"
               >
                 <div className="h-16 w-16 animate-spin rounded-full border-4 border-slate-200 border-t-primary-500 dark:border-slate-700 dark:border-t-primary-500 mb-6" />
-                <h3 className="text-lg font-medium text-slate-900 dark:text-white mb-2">Mapping Concepts...</h3>
-                <p className="text-slate-500 dark:text-slate-400 text-sm">Building relationship trees from your document</p>
+                <h3 className="text-lg font-medium text-slate-900 dark:text-white mb-2">
+                  Mapping Concepts...
+                </h3>
+                <p className="text-slate-500 dark:text-slate-400 text-sm">
+                  Building relationship trees from your document
+                </p>
               </motion.div>
             ) : isGenerated ? (
-              <motion.div 
+              <motion.div
                 key="result"
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
                 className="w-full h-full relative"
                 ref={reactFlowWrapper}
               >
@@ -266,20 +283,15 @@ export const MindMapPage = () => {
                 >
                   <Background color="#ccc" gap={16} />
                   <Controls className="bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 shadow-sm" />
-                  <MiniMap 
-                    nodeStrokeColor={(n) => {
-                      if (n.style?.background) return n.style.background;
-                      return '#eee';
-                    }}
-                    nodeColor={(n) => {
-                      if (n.style?.background) return n.style.background;
-                      return '#fff';
-                    }}
+                  <MiniMap
+                    nodeStrokeColor={(n) => n.style?.background || "#eee"}
+                    nodeColor={(n) => n.style?.background || "#fff"}
                     nodeBorderRadius={2}
-                    className="bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm"
+                    className="mindmap-export-exclude bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm"
                   />
-                  <Panel position="top-right" className="m-4">
-                    <button 
+                  <Panel position="top-right" className="m-4 mindmap-export-exclude">
+                    <button
+                      type="button"
                       onClick={handleDownload}
                       className="flex items-center gap-2 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors shadow-sm"
                     >
@@ -290,17 +302,21 @@ export const MindMapPage = () => {
                 </ReactFlow>
               </motion.div>
             ) : (
-              <motion.div 
+              <motion.div
                 key="empty"
-                initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
                 className="w-full h-full flex flex-col items-center justify-center text-center p-8"
               >
                 <div className="h-24 w-24 bg-primary-50 dark:bg-primary-900/20 text-primary-500 rounded-full flex items-center justify-center mb-6">
                   <Network className="h-12 w-12" />
                 </div>
-                <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-3">No Mind Map Generated Yet</h3>
+                <h3 className="text-2xl font-bold text-slate-900 dark:text-white mb-3">
+                  No Mind Map Generated Yet
+                </h3>
                 <p className="text-slate-500 dark:text-slate-400 max-w-md mx-auto text-lg">
-                  Select a document from the left panel and click generate to visualize the core concepts and their relationships.
+                  Select a document from the left panel and click generate to
+                  visualize the core concepts and their relationships.
                 </p>
               </motion.div>
             )}
@@ -310,3 +326,5 @@ export const MindMapPage = () => {
     </div>
   );
 };
+
+export default MindMapPage;

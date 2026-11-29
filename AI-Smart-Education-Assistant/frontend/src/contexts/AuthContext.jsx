@@ -35,11 +35,22 @@ export const AuthProvider = ({ children }) => {
   });
 
   useEffect(() => {
-    const init = () => {
+    let mounted = true;
+    const init = async () => {
       const token = storage.get(STORAGE_KEYS.TOKEN);
       const user = storage.get(STORAGE_KEYS.USER);
       if (token && user) {
         setState({ user: normalizeUser(user), token, isAuthenticated: true, isLoading: false });
+        try {
+          const response = await authService.getCurrentUser();
+          const freshUser = normalizeUser(response);
+          if (mounted && freshUser) {
+            storage.set(STORAGE_KEYS.USER, freshUser);
+            setState((prev) => ({ ...prev, user: freshUser }));
+          }
+        } catch {
+          // 401 is handled by apiClient interceptor; ignore transient network error
+        }
       } else {
         setState({
           user: null,
@@ -50,39 +61,26 @@ export const AuthProvider = ({ children }) => {
       }
     };
     init();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const login = useCallback(async (email, password) => {
     setState((prev) => ({ ...prev, isLoading: true }));
     try {
-      let user, token;
-      try {
-        const response = await authService.login(email, password);
-        user = normalizeUser(response);
-        token =
-          response.data?.tokens?.access_token ||
-          response.tokens?.access_token ||
-          response.access_token ||
-          "jwt-access-token";
-      } catch (err) {
-        // If server connection is refused / network error, provide seamless demo fallback
-        const isNetworkErr =
-          err.message?.includes("Network Error") ||
-          err.code === "ERR_NETWORK" ||
-          !err.status;
-        if (isNetworkErr) {
-          user = normalizeUser({
-            id: "demo-user",
-            full_name: email.split("@")[0] || "Learner",
-            email: email,
-            role: "Student",
-          });
-          token = "demo-access-token";
-        } else {
-          throw err;
-        }
+      const response = await authService.login(email, password);
+      const user = normalizeUser(response);
+      const tokens = response.data?.tokens || response.tokens || response;
+      const token = tokens?.access_token;
+      const refreshToken = tokens?.refresh_token;
+      if (!token) {
+        throw new Error("Invalid login response: missing access token");
       }
       storage.set(STORAGE_KEYS.TOKEN, token);
+      if (refreshToken) {
+        storage.set(STORAGE_KEYS.REFRESH_TOKEN, refreshToken);
+      }
       storage.set(STORAGE_KEYS.USER, user);
       setState({ user, token, isAuthenticated: true, isLoading: false });
     } catch (error) {
@@ -94,34 +92,18 @@ export const AuthProvider = ({ children }) => {
   const register = useCallback(async (name, email, password) => {
     setState((prev) => ({ ...prev, isLoading: true }));
     try {
-      let user, token;
-      try {
-        const response = await authService.register(name, email, password);
-        user = normalizeUser(response);
-        token =
-          response.data?.tokens?.access_token ||
-          response.tokens?.access_token ||
-          response.access_token ||
-          "jwt-access-token";
-      } catch (err) {
-        // If server connection is refused / network error, provide seamless demo fallback
-        const isNetworkErr =
-          err.message?.includes("Network Error") ||
-          err.code === "ERR_NETWORK" ||
-          !err.status;
-        if (isNetworkErr) {
-          user = normalizeUser({
-            id: "demo-user-" + Date.now(),
-            full_name: name || email.split("@")[0] || "Learner",
-            email: email,
-            role: "Student",
-          });
-          token = "demo-access-token";
-        } else {
-          throw err;
-        }
+      const response = await authService.register(name, email, password);
+      const user = normalizeUser(response);
+      const tokens = response.data?.tokens || response.tokens || response;
+      const token = tokens?.access_token;
+      const refreshToken = tokens?.refresh_token;
+      if (!token) {
+        throw new Error("Invalid registration response: missing access token");
       }
       storage.set(STORAGE_KEYS.TOKEN, token);
+      if (refreshToken) {
+        storage.set(STORAGE_KEYS.REFRESH_TOKEN, refreshToken);
+      }
       storage.set(STORAGE_KEYS.USER, user);
       setState({ user, token, isAuthenticated: true, isLoading: false });
     } catch (error) {
@@ -135,9 +117,11 @@ export const AuthProvider = ({ children }) => {
     try {
       await authService.logout();
     } catch {
-      // ignore logout API errors, still clear local state
+      // ignore logout API errors, still clear local auth state
     } finally {
-      storage.clear();
+      storage.remove(STORAGE_KEYS.TOKEN);
+      storage.remove(STORAGE_KEYS.REFRESH_TOKEN);
+      storage.remove(STORAGE_KEYS.USER);
       setState({
         user: null,
         token: null,
@@ -148,17 +132,13 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const refreshUser = useCallback(async () => {
-    try {
-      const response = await authService.getCurrentUser();
-      const user = normalizeUser(response);
-      if (user) {
-        storage.set(STORAGE_KEYS.USER, user);
-        setState((prev) => ({ ...prev, user }));
-      }
-      return user;
-    } catch (error) {
-      throw error;
+    const response = await authService.getCurrentUser();
+    const user = normalizeUser(response);
+    if (user) {
+      storage.set(STORAGE_KEYS.USER, user);
+      setState((prev) => ({ ...prev, user }));
     }
+    return user;
   }, []);
 
   return (

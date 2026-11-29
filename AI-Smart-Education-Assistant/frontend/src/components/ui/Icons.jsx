@@ -106,6 +106,6 @@ export const Icons = {
 };
 
 export const Icon = ({ name, className, size }) => {
-  const IconComponent = Icons[name];
+  const IconComponent = Icons[name] || Icons.BookOpen || FileText;
   return <IconComponent className={className} size={size} />;
 };

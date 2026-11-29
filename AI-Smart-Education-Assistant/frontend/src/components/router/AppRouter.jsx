@@ -6,6 +6,7 @@ import { ProtectedRoute, GuestRoute } from "@/components/router/ProtectedRoute";
 import { PageLoader } from "@/components/ui/Spinner";
 import { useTheme } from "@/contexts/ThemeContext";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
+import { TOAST_DURATION } from "@/constants";
 
 const DashboardPage = lazy(() =>
   import("@/pages/DashboardPage").then((m) => ({ default: m.DashboardPage })),
@@ -91,24 +92,12 @@ export const AppRouter = () => {
 
           <Route
             path="/login"
-            element={
-              <GuestRoute>
-                <Suspense fallback={<PageLoader label="Loading..." />}>
-                  <AuthPage />
-                </Suspense>
-              </GuestRoute>
-            }
+            element={<GuestRoute>{withSuspense(AuthPage)}</GuestRoute>}
           />
 
           <Route
             path="/register"
-            element={
-              <GuestRoute>
-                <Suspense fallback={<PageLoader label="Loading..." />}>
-                  <AuthPage />
-                </Suspense>
-              </GuestRoute>
-            }
+            element={<GuestRoute>{withSuspense(AuthPage)}</GuestRoute>}
           />
 
           <Route
@@ -163,7 +152,7 @@ export const AppRouter = () => {
         theme={theme === "dark" ? "dark" : "light"}
         richColors
         closeButton
-        duration={2500}
+        duration={TOAST_DURATION}
         toastOptions={{
           style: {
             borderRadius: "0.75rem",

@@ -3,6 +3,11 @@ import { motion } from "framer-motion";
 
 export const AuthBackground = ({ mousePos = { x: 0, y: 0 } }) => {
   const canvasRef = useRef(null);
+  const mousePosRef = useRef(mousePos);
+
+  useEffect(() => {
+    mousePosRef.current = mousePos;
+  }, [mousePos]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -22,7 +27,6 @@ export const AuthBackground = ({ mousePos = { x: 0, y: 0 } }) => {
     window.addEventListener("resize", resize);
     resize();
 
-    // Init Stars
     const stars = Array.from({ length: 90 }).map(() => ({
       x: Math.random() * width,
       y: Math.random() * height,
@@ -32,7 +36,6 @@ export const AuthBackground = ({ mousePos = { x: 0, y: 0 } }) => {
       phase: Math.random() * Math.PI * 2
     }));
 
-    // Init Particles
     const particles = Array.from({ length: 46 }).map(() => ({
       x: Math.random() * width,
       y: Math.random() * height,
@@ -43,9 +46,9 @@ export const AuthBackground = ({ mousePos = { x: 0, y: 0 } }) => {
     }));
 
     const render = () => {
+      const currentMouse = mousePosRef.current;
       ctx.clearRect(0, 0, width, height);
 
-      // Draw Stars
       stars.forEach(star => {
         star.phase += star.speed;
         star.opacity = (Math.sin(star.phase) + 1) / 2 * 0.8 + 0.1;
@@ -56,16 +59,13 @@ export const AuthBackground = ({ mousePos = { x: 0, y: 0 } }) => {
         ctx.fill();
       });
 
-      // Draw Particles
       particles.forEach(p => {
-        // Drifting up
         p.x += p.vx;
         p.y += p.vy;
 
-        // Pull gently toward mouse
-        if (mousePos.x !== 0 && mousePos.y !== 0) {
-          const dx = mousePos.x - p.x;
-          const dy = mousePos.y - p.y;
+        if (currentMouse.x !== 0 && currentMouse.y !== 0) {
+          const dx = currentMouse.x - p.x;
+          const dy = currentMouse.y - p.y;
           const dist = Math.sqrt(dx * dx + dy * dy);
           if (dist < 300) {
             p.x += dx * 0.001;
@@ -73,7 +73,6 @@ export const AuthBackground = ({ mousePos = { x: 0, y: 0 } }) => {
           }
         }
 
-        // Reset if off screen
         if (p.y < -10) {
           p.y = height + 10;
           p.x = Math.random() * width;
@@ -81,17 +80,16 @@ export const AuthBackground = ({ mousePos = { x: 0, y: 0 } }) => {
 
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(139, 92, 246, ${p.opacity})`; // Accent purple
+        ctx.fillStyle = `rgba(139, 92, 246, ${p.opacity})`;
         ctx.fill();
       });
 
-      // Draw Cursor Radial Glow
-      if (mousePos.x !== 0 && mousePos.y !== 0) {
+      if (currentMouse.x !== 0 && currentMouse.y !== 0) {
         const gradient = ctx.createRadialGradient(
-          mousePos.x, mousePos.y, 0,
-          mousePos.x, mousePos.y, 400
+          currentMouse.x, currentMouse.y, 0,
+          currentMouse.x, currentMouse.y, 400
         );
-        gradient.addColorStop(0, 'rgba(56, 189, 248, 0.08)'); // Sky blue glow
+        gradient.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
         gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = gradient;
         ctx.fillRect(0, 0, width, height);
@@ -106,7 +104,7 @@ export const AuthBackground = ({ mousePos = { x: 0, y: 0 } }) => {
       window.removeEventListener("resize", resize);
       cancelAnimationFrame(animationFrameId);
     };
-  }, [mousePos]);
+  }, []);
 
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none -z-10 bg-[#020617]">

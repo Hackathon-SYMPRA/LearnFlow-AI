@@ -1,5 +1,20 @@
 from fastapi import APIRouter
-from app.api.routers import auth, users, upload, ai, subjects, chats, quizzes, flashcards, study_plans, analytics, search, monitoring
+from app.api.routers import (
+    auth,
+    users,
+    upload,
+    ai,
+    subjects,
+    chats,
+    quizzes,
+    flashcards,
+    study_plans,
+    analytics,
+    search,
+    monitoring,
+    notifications,
+    settings,
+)
 
 api_router = APIRouter()
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
@@ -14,3 +29,5 @@ api_router.include_router(study_plans.router, prefix='/study-plans', tags=['stud
 api_router.include_router(analytics.router, prefix='/analytics', tags=['analytics'])
 api_router.include_router(search.router, prefix='/search', tags=['search'])
 api_router.include_router(monitoring.router, prefix='/monitoring', tags=['monitoring'])
+api_router.include_router(notifications.router, prefix='/notifications', tags=['notifications'])
+api_router.include_router(settings.router, prefix='/settings', tags=['settings'])

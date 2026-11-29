@@ -9,11 +9,13 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Form";
 import { toast } from "@/components/ui/Toast";
 import { forgotPasswordSchema } from "@/utils/validation";
+import { authService } from "@/services";
 
 export const ForgotPasswordPage = () => {
   const navigate = useNavigate();
   const [submitted, setSubmitted] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState("");
+  const [devResetToken, setDevResetToken] = useState(null);
 
   const form = useForm({
     resolver: zodResolver(forgotPasswordSchema),
@@ -23,18 +25,17 @@ export const ForgotPasswordPage = () => {
   const onSubmit = async (data) => {
     try {
       const email = data.email.trim();
+      const res = await authService.forgotPassword(email);
       setSubmittedEmail(email);
+      setDevResetToken(res?.data?.reset_token || null);
       setSubmitted(true);
       toast.success("Reset link sent", {
         description: `If ${email} exists, you will receive a reset link shortly.`,
       });
-    } catch {
+    } catch (error) {
       toast.error("Unable to send reset link", {
-        description: "Please try again in a moment.",
+        description: error?.message || "Please try again in a moment.",
       });
-      // In production, do not reveal whether the email exists
-      setSubmittedEmail(data.email.trim());
-      setSubmitted(true);
     }
   };
 
@@ -65,6 +66,16 @@ export const ForgotPasswordPage = () => {
             minutes.
           </p>
           <div className="space-y-3">
+            {devResetToken && (
+              <Button
+                variant="primary"
+                fullWidth
+                onClick={() => navigate(`/reset-password?token=${encodeURIComponent(devResetToken)}`)}
+                rightIcon={<ArrowRight className="h-4 w-4" />}
+              >
+                Open Password Reset Page
+              </Button>
+            )}
             <Button
               variant="outline"
               fullWidth

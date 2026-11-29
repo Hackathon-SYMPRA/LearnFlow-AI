@@ -32,12 +32,12 @@ import {
 import { useNavigate } from "react-router-dom";
 import {
   ROUTES,
-  STORAGE_KEYS,
   MAX_FILE_SIZE,
   MAX_UPLOAD_PARALLEL,
   FILE_TYPES,
+  SUBJECT_COLORS,
 } from "@/constants";
-import { useOnlineStatus, useLocalStorage } from "@/hooks";
+import { useOnlineStatus } from "@/hooks";
 import { toast } from "@/components/ui/Toast";
 import { Button } from "@/components/ui/Button";
 import {
@@ -57,17 +57,58 @@ import {
   formatRelativeTime,
   generateId,
 } from "@/utils/format";
-import { documentService } from "@/services";
+import { documentService, subjectService } from "@/services";
 
 const ACCEPTED_TYPES = Object.values(FILE_TYPES).flat();
 
-const detectDocType = (file) => {
-  const t = file.type;
-  if (t === "application/pdf") return "pdf";
-  if (FILE_TYPES.doc.includes(t)) return "doc";
-  if (FILE_TYPES.image.includes(t)) return "image";
-  if (FILE_TYPES.text.includes(t)) return "text";
+const unwrap = (res) => res?.data?.data ?? res?.data ?? res;
+
+const normalizeDocType = (rawType = "", name = "") => {
+  const lower = `${rawType} ${name}`.toLowerCase();
+  if (lower.includes("pdf")) return "pdf";
+  if (FILE_TYPES.doc.includes(rawType) || lower.includes("doc")) return "doc";
+  if (
+    FILE_TYPES.image.includes(rawType) ||
+    lower.includes("png") ||
+    lower.includes("jpg") ||
+    lower.includes("jpeg") ||
+    lower.includes("webp") ||
+    lower.includes("image")
+  ) {
+    return "image";
+  }
+  if (FILE_TYPES.text.includes(rawType) || lower.includes("txt") || lower.includes("md")) {
+    return "text";
+  }
   return "other";
+};
+
+const detectDocType = (file) => normalizeDocType(file.type, file.name);
+
+const mapDocument = (d, subjectNameMap = {}) => {
+  const name = d.original_name || d.file_name || d.name || "Untitled";
+  const subj =
+    subjectNameMap[d.subject_id] || d.subject || d.subject_id || "";
+  const statusRaw = String(d.processing_status || d.status || "ready").toLowerCase();
+  const status =
+    statusRaw === "pending" || statusRaw === "processing"
+      ? "processing"
+      : statusRaw === "failed"
+        ? "failed"
+        : "ready";
+
+  return {
+    ...d,
+    id: d.id || d._id,
+    name,
+    type: normalizeDocType(d.file_type || d.type, name),
+    size: Number(d.file_size ?? d.size ?? 0),
+    subject: subj,
+    pages: d.total_pages ?? d.pages,
+    uploadDate:
+      d.upload_date || d.created_at || d.uploadDate || new Date().toISOString(),
+    status,
+  };
 };
 
 const getFileIcon = (type) => {
@@ -110,176 +151,6 @@ const getFileIcon = (type) => {
   }
 };
 
-const getDemoSubjects = () => [
-  {
-    id: generateId(),
-    name: "Mathematics",
-    color: "#3B82F6",
-    icon: "Calculator",
-    documentCount: 8,
-    createdAt: new Date(Date.now() - 86400000 * 30).toISOString(),
-    lastUsedAt: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Physics",
-    color: "#8B5CF6",
-    icon: "Atom",
-    documentCount: 5,
-    createdAt: new Date(Date.now() - 86400000 * 25).toISOString(),
-    lastUsedAt: new Date(Date.now() - 3600000 * 5).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Chemistry",
-    color: "#10B981",
-    icon: "FlaskConical",
-    documentCount: 6,
-    createdAt: new Date(Date.now() - 86400000 * 20).toISOString(),
-    lastUsedAt: new Date(Date.now() - 3600000 * 24).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Biology",
-    color: "#F59E0B",
-    icon: "Brain",
-    documentCount: 4,
-    createdAt: new Date(Date.now() - 86400000 * 15).toISOString(),
-    lastUsedAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Computer Science",
-    color: "#F43F5E",
-    icon: "BookOpen",
-    documentCount: 12,
-    createdAt: new Date(Date.now() - 86400000 * 10).toISOString(),
-    lastUsedAt: new Date(Date.now() - 3600000 * 1).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "History",
-    color: "#6366F1",
-    icon: "History",
-    documentCount: 3,
-    createdAt: new Date(Date.now() - 86400000 * 8).toISOString(),
-    lastUsedAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "English Literature",
-    color: "#14B8A6",
-    icon: "Newspaper",
-    documentCount: 7,
-    createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-    lastUsedAt: new Date(Date.now() - 86400000 * 1).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Economics",
-    color: "#06B6D4",
-    icon: "LineChart",
-    documentCount: 2,
-    createdAt: new Date(Date.now() - 86400000 * 3).toISOString(),
-    lastUsedAt: undefined,
-  },
-];
-
-const getInitialDocuments = () => [
-  {
-    id: generateId(),
-    name: "Calculus_Chapter5_Integration.pdf",
-    type: "pdf",
-    size: 3200000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 3600000 * 2).toISOString(),
-    subject: "Mathematics",
-    pages: 45,
-    favorite: true,
-    lastOpened: new Date(Date.now() - 3600000 * 2).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Organic_Chemistry_Notes.pdf",
-    type: "pdf",
-    size: 5400000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 3600000 * 5).toISOString(),
-    subject: "Chemistry",
-    pages: 72,
-    favorite: false,
-    lastOpened: new Date(Date.now() - 86400000).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Physics_Waves.docx",
-    type: "doc",
-    size: 890000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 2).toISOString(),
-    subject: "Physics",
-    pages: 18,
-    favorite: false,
-    lastOpened: new Date(Date.now() - 3600000 * 6).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Mitochondria_Diagram.png",
-    type: "image",
-    size: 2100000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 3).toISOString(),
-    subject: "Biology",
-    favorite: true,
-    lastOpened: new Date(Date.now() - 86400000 * 3).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "Algorithms_Notes.txt",
-    type: "text",
-    size: 145000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 4).toISOString(),
-    subject: "Computer Science",
-    pages: 12,
-    favorite: false,
-    lastOpened: new Date(Date.now() - 86400000 * 2).toISOString(),
-  },
-  {
-    id: generateId(),
-    name: "WWII_Timeline.pdf",
-    type: "pdf",
-    size: 2800000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 5).toISOString(),
-    subject: "History",
-    pages: 34,
-    favorite: false,
-  },
-  {
-    id: generateId(),
-    name: "Macro_Study_Guide.pdf",
-    type: "pdf",
-    size: 4100000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 6).toISOString(),
-    subject: "Economics",
-    pages: 58,
-    favorite: true,
-  },
-  {
-    id: generateId(),
-    name: "Hamlet_Analysis.docx",
-    type: "doc",
-    size: 520000,
-    status: "ready",
-    uploadDate: new Date(Date.now() - 86400000 * 7).toISOString(),
-    subject: "English Literature",
-    pages: 22,
-    favorite: false,
-  },
-];
-
 const container = {
   hidden: { opacity: 0 },
   show: {
@@ -296,26 +167,83 @@ const item = {
 export const UploadPage = () => {
   const navigate = useNavigate();
   const isOnline = useOnlineStatus();
-  const [storedSubjects] = useLocalStorage(STORAGE_KEYS.SUBJECTS, []);
-  const [subjects, setSubjects] = useState(
-    storedSubjects.length > 0 ? storedSubjects : getDemoSubjects(),
-  );
+  const [subjects, setSubjects] = useState([]);
+  const [defaultSubject, setDefaultSubject] = useState("");
   const [documents, setDocuments] = useState([]);
   const [docToDelete, setDocToDelete] = useState(null);
   const [docToRename, setDocToRename] = useState(null);
   const [renameInput, setRenameInput] = useState("");
+  const [jobs, setJobs] = useState([]);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const fileInputRef = useRef(null);
+  const replaceInputRef = useRef(null);
+  const replaceTargetDocRef = useRef(null);
+  const abortControllersRef = useRef({});
+
+  const subjectNameMap = useMemo(() => {
+    const map = {};
+    subjects.forEach((s) => {
+      if (s.id && s.name) map[s.id] = s.name;
+    });
+    return map;
+  }, [subjects]);
+
+  useEffect(() => {
+    let active = true;
+    const loadData = async () => {
+      const [docsRes, subjRes] = await Promise.allSettled([
+        documentService.list(),
+        subjectService.list(),
+      ]);
+      if (!active) return;
+
+      const sMap = {};
+      if (subjRes.status === "fulfilled") {
+        const rawSubjs = unwrap(subjRes.value);
+        if (Array.isArray(rawSubjs)) {
+          const normalizedSubjs = rawSubjs.map((s, idx) => {
+            const id = s.id || s._id;
+            const name = s.subject_name || s.name || "Untitled";
+            if (id && name) sMap[id] = name;
+            return {
+              id,
+              name,
+              color: s.color || SUBJECT_COLORS[idx % SUBJECT_COLORS.length],
+              lastUsedAt: s.updated_at || s.created_date || s.created_at,
+            };
+          });
+          setSubjects(normalizedSubjs);
+        }
+      }
+
+      if (docsRes.status === "fulfilled") {
+        const rawDocs = unwrap(docsRes.value);
+        if (Array.isArray(rawDocs)) {
+          setDocuments(rawDocs.map((d) => mapDocument(d, sMap)));
+        }
+      }
+    };
+    loadData();
+    return () => {
+      active = false;
+      Object.values(abortControllersRef.current).forEach((ctrl) =>
+        ctrl.abort(),
+      );
+    };
+  }, []);
 
   const confirmDeleteDoc = async () => {
     if (!docToDelete) return;
     const targetId = docToDelete.id || docToDelete._id;
     try {
       await documentService.remove(targetId);
-    } catch (error) {
-      console.warn("Server delete response:", error);
-    } finally {
       setDocuments((prev) => prev.filter((d) => (d.id || d._id) !== targetId));
       setDocToDelete(null);
       toast.success("Document deleted successfully");
+    } catch {
+      toast.error("Failed to delete document");
     }
   };
 
@@ -323,56 +251,59 @@ export const UploadPage = () => {
     if (!docToRename || !renameInput.trim()) return;
     const targetId = docToRename.id || docToRename._id;
     const newName = renameInput.trim();
-    setDocuments((prev) =>
-      prev.map((d) =>
-        (d.id || d._id) === targetId
-          ? { ...d, name: newName, original_name: newName }
-          : d
-      )
-    );
-    setDocToRename(null);
-    toast.success("Document renamed");
+    try {
+      await documentService.rename(targetId, newName);
+      setDocuments((prev) =>
+        prev.map((d) =>
+          (d.id || d._id) === targetId
+            ? { ...d, name: newName, original_name: newName }
+            : d,
+        ),
+      );
+      setDocToRename(null);
+      toast.success("Document renamed");
+    } catch {
+      toast.error("Failed to rename document");
+    }
   };
 
   const handleReplaceDoc = (doc) => {
-    toast.info(`Select a new file to replace ${doc.name}`);
+    replaceTargetDocRef.current = doc;
+    if (replaceInputRef.current) {
+      replaceInputRef.current.value = "";
+      replaceInputRef.current.click();
+    }
+  };
+
+  const handleReplaceFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    const targetDoc = replaceTargetDocRef.current;
+    if (!file || !targetDoc) return;
+    const targetId = targetDoc.id || targetDoc._id;
+    try {
+      const res = await documentService.replace(targetId, file);
+      const updatedRaw = unwrap(res);
+      const updated = mapDocument(
+        updatedRaw && typeof updatedRaw === "object"
+          ? updatedRaw
+          : { ...targetDoc, original_name: file.name, file_size: file.size },
+        subjectNameMap,
+      );
+      setDocuments((prev) =>
+        prev.map((d) => ((d.id || d._id) === targetId ? updated : d)),
+      );
+      toast.success(`Replaced ${targetDoc.name}`);
+    } catch {
+      toast.error(`Failed to replace ${targetDoc.name}`);
+    } finally {
+      replaceTargetDocRef.current = null;
+    }
   };
 
   const handlePreviewDoc = (doc) => {
     toast.info(`Opening preview for ${doc.name}`);
     navigate(ROUTES.library);
   };
-  
-  useEffect(() => {
-    documentService.list().then(res => {
-      if (res && res.data) {
-        const normalized = res.data.map(d => ({
-          ...d,
-          name: d.original_name || d.file_name || d.name,
-          type: d.file_type || d.type,
-          size: d.file_size || d.size,
-          uploadDate: d.upload_date || d.created_at || d.uploadDate || new Date().toISOString(),
-          status: d.processing_status?.toLowerCase() === "pending" ? "processing" : (d.status || "ready"),
-        }));
-        setDocuments(normalized);
-      }
-    }).catch(console.error);
-  }, []);
-  const [jobs, setJobs] = useState([]);
-  const [isDragOver, setIsDragOver] = useState(false);
-  const [search, setSearch] = useState("");
-  const fileInputRef = useRef(null);
-  const simulationTimers = useRef({});
-
-  useEffect(() => {
-    if (subjects.length === 0) setSubjects(getDemoSubjects());
-  }, [subjects.length]);
-
-  useEffect(() => {
-    return () => {
-      Object.values(simulationTimers.current).forEach((t) => clearInterval(t));
-    };
-  }, []);
 
   const recentSubjects = useMemo(() => {
     return [...subjects]
@@ -385,7 +316,10 @@ export const UploadPage = () => {
   }, [subjects]);
 
   const stats = useMemo(() => {
-    const totalBytes = documents.reduce((sum, d) => sum + d.size, 0);
+    const totalBytes = documents.reduce(
+      (sum, d) => sum + (Number(d.size) || 0),
+      0,
+    );
     return {
       totalFiles: documents.length,
       sizeUsed: totalBytes,
@@ -398,61 +332,67 @@ export const UploadPage = () => {
 
   const runningCount = jobs.filter((j) => j.status === "uploading").length;
 
-  const validateFile = useCallback((file, existingDocs) => {
-    const id = generateId();
-    const base = {
-      id,
-      file,
-      fileName: file.name,
-      size: file.size,
-      type: detectDocType(file),
-      progress: 0,
-      status: "queued",
-    };
-
-    if (file.size === 0) {
-      return {
-        ...base,
-        status: "invalid",
-        invalidReason: "empty",
-        error: "File is empty (0 bytes). Please select a valid file.",
+  const validateFile = useCallback(
+    (file, existingDocs) => {
+      const id = generateId();
+      const base = {
+        id,
+        file,
+        fileName: file.name,
+        size: file.size,
+        type: detectDocType(file),
+        subject: defaultSubject || undefined,
+        progress: 0,
+        status: "queued",
       };
-    }
 
-    if (file.size > MAX_FILE_SIZE) {
-      return {
-        ...base,
-        status: "invalid",
-        invalidReason: "too-large",
-        error: `File is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_FILE_SIZE)}.`,
-      };
-    }
-
-    if (
-      !ACCEPTED_TYPES.includes(file.type) &&
-      !(file.name.endsWith(".docx") || file.name.endsWith(".doc"))
-    ) {
-      if (base.type === "other") {
+      if (file.size === 0) {
         return {
           ...base,
           status: "invalid",
-          invalidReason: "unsupported",
-          error: `Unsupported file type "${file.type || file.name.split(".").pop()}". Accepts PDF, DOCX, TXT, and images.`,
+          invalidReason: "empty",
+          error: "File is empty (0 bytes). Please select a valid file.",
         };
       }
-    }
 
-    const isDup = existingDocs.some(
-      (d) => d.name === file.name && Math.abs(d.size - file.size) < 1024,
-    );
-    if (isDup) {
-      toast.warning("Duplicate detected", {
-        description: `"${file.name}" appears to already exist.`,
-      });
-    }
+      if (file.size > MAX_FILE_SIZE) {
+        return {
+          ...base,
+          status: "invalid",
+          invalidReason: "too-large",
+          error: `File is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_FILE_SIZE)}.`,
+        };
+      }
 
-    return base;
-  }, []);
+      if (
+        !ACCEPTED_TYPES.includes(file.type) &&
+        !(file.name.endsWith(".docx") || file.name.endsWith(".doc"))
+      ) {
+        if (base.type === "other") {
+          return {
+            ...base,
+            status: "invalid",
+            invalidReason: "unsupported",
+            error: `Unsupported file type "${file.type || file.name.split(".").pop()}". Accepts PDF, DOCX, TXT, and images.`,
+          };
+        }
+      }
+
+      const isDup = existingDocs.some(
+        (d) =>
+          d.name === file.name &&
+          Math.abs((Number(d.size) || 0) - file.size) < 1024,
+      );
+      if (isDup) {
+        toast.warning("Duplicate detected", {
+          description: `"${file.name}" appears to already exist.`,
+        });
+      }
+
+      return base;
+    },
+    [defaultSubject],
+  );
 
   const enqueueFiles = useCallback(
     (files) => {
@@ -483,41 +423,32 @@ export const UploadPage = () => {
     [validateFile, documents],
   );
 
-  useEffect(() => {
-    const toStart = jobs.filter((j) => j.status === "queued");
-    if (toStart.length === 0 || runningCount >= MAX_UPLOAD_PARALLEL) return;
+  const startJob = useCallback(
+    (job) => {
+      const controller = new AbortController();
+      abortControllersRef.current[job.id] = controller;
 
-    const availableSlots = MAX_UPLOAD_PARALLEL - runningCount;
-    toStart.slice(0, availableSlots).forEach((job) => {
-      // Prevent React StrictMode double execution by mutating the local object status
-      job.status = "uploading";
-      startJob(job);
-    });
-  }, [jobs, runningCount]);
+      setJobs((prev) =>
+        prev.map((j) =>
+          j.id === job.id ? { ...j, status: "uploading", progress: 0 } : j,
+        ),
+      );
 
-  const startJob = useCallback((job) => {
-    setJobs((prev) =>
-      prev.map((j) =>
-        j.id === job.id ? { ...j, status: "uploading", progress: 0 } : j,
-      ),
-    );
-
-    documentService
-      .upload(job.file, job.subject, (progress) => {
-        setJobs((pj) =>
-          pj.map((j) => (j.id === job.id ? { ...j, progress } : j)),
-        );
-      })
+      documentService
+        .upload(
+          job.file,
+          job.subject,
+          (progress) => {
+            setJobs((pj) =>
+              pj.map((j) => (j.id === job.id ? { ...j, progress } : j)),
+            );
+          },
+          { signal: controller.signal },
+        )
         .then((res) => {
-          const d = res.data;
-          const newDoc = {
-            ...d,
-            name: d.original_name || d.file_name || d.name,
-            type: d.file_type || d.type,
-            size: d.file_size || d.size,
-            uploadDate: d.upload_date || d.created_at || d.uploadDate || new Date().toISOString(),
-            status: d.processing_status?.toLowerCase() === "pending" ? "processing" : (d.status || "ready"),
-          };
+          delete abortControllersRef.current[job.id];
+          const d = unwrap(res);
+          const newDoc = mapDocument(d, subjectNameMap);
           setDocuments((docs) => [newDoc, ...docs]);
           toast.success(`${job.fileName} uploaded successfully`);
           setJobs((pj) =>
@@ -527,6 +458,19 @@ export const UploadPage = () => {
           );
         })
         .catch((err) => {
+          delete abortControllersRef.current[job.id];
+          const isCanceled =
+            controller.signal.aborted ||
+            err?.code === "ERR_CANCELED" ||
+            err?.name === "CanceledError";
+          if (isCanceled) {
+            setJobs((pj) =>
+              pj.map((j) =>
+                j.id === job.id ? { ...j, status: "cancelled" } : j,
+              ),
+            );
+            return;
+          }
           toast.error(`Upload failed: ${err.message}`);
           setJobs((pj) =>
             pj.map((j) =>
@@ -536,20 +480,32 @@ export const UploadPage = () => {
             ),
           );
         });
-  }, []);
+    },
+    [subjectNameMap],
+  );
+
+  useEffect(() => {
+    const toStart = jobs.filter((j) => j.status === "queued");
+    if (toStart.length === 0 || runningCount >= MAX_UPLOAD_PARALLEL) return;
+
+    const availableSlots = MAX_UPLOAD_PARALLEL - runningCount;
+    toStart.slice(0, availableSlots).forEach((job) => {
+      startJob(job);
+    });
+  }, [jobs, runningCount, startJob]);
 
   const removeJob = useCallback((jobId) => {
-    if (simulationTimers.current[jobId]) {
-      clearInterval(simulationTimers.current[jobId]);
-      delete simulationTimers.current[jobId];
+    if (abortControllersRef.current[jobId]) {
+      abortControllersRef.current[jobId].abort();
+      delete abortControllersRef.current[jobId];
     }
     setJobs((prev) => prev.filter((j) => j.id !== jobId));
   }, []);
 
   const cancelJob = useCallback((jobId) => {
-    if (simulationTimers.current[jobId]) {
-      clearInterval(simulationTimers.current[jobId]);
-      delete simulationTimers.current[jobId];
+    if (abortControllersRef.current[jobId]) {
+      abortControllersRef.current[jobId].abort();
+      delete abortControllersRef.current[jobId];
     }
     setJobs((prev) =>
       prev.map((j) =>
@@ -574,10 +530,8 @@ export const UploadPage = () => {
   }, []);
 
   const cancelAll = useCallback(() => {
-    Object.keys(simulationTimers.current).forEach((k) => {
-      clearInterval(simulationTimers.current[k]);
-      delete simulationTimers.current[k];
-    });
+    Object.values(abortControllersRef.current).forEach((ctrl) => ctrl.abort());
+    abortControllersRef.current = {};
     setJobs((prev) =>
       prev.map((j) =>
         j.status === "uploading" ||
@@ -632,7 +586,6 @@ export const UploadPage = () => {
     enqueueFiles(e.dataTransfer.files);
   };
 
-
   const filteredDocs = useMemo(() => {
     const base = [...documents].sort(
       (a, b) =>
@@ -650,6 +603,14 @@ export const UploadPage = () => {
       animate="show"
       className="space-y-6"
     >
+      <input
+        ref={replaceInputRef}
+        type="file"
+        accept={ACCEPTED_TYPES.join(",")}
+        className="hidden"
+        onChange={handleReplaceFileChange}
+      />
+
       <AnimatePresence>
         {!isOnline && (
           <motion.div
@@ -727,7 +688,7 @@ export const UploadPage = () => {
         <StatCard
           title="Completed"
           value={stats.completed}
-          description="uploads this session"
+          description="total ready"
           icon={<CheckCircle2 className="h-6 w-6" />}
           color="accent"
         />
@@ -760,24 +721,37 @@ export const UploadPage = () => {
                   Quick-assign subject (applied to new uploads):
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
-                  {recentSubjects.slice(0, 6).map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      className="chip transition-all hover:scale-105"
-                      style={{
-                        backgroundColor: `${s.color}18`,
-                        color: s.color,
-                      }}
-                    >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: s.color }}
-                        aria-hidden="true"
-                      />
-                      {s.name}
-                    </button>
-                  ))}
+                  {recentSubjects.slice(0, 6).map((s) => {
+                    const selected = defaultSubject === s.name;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() =>
+                          setDefaultSubject((prev) =>
+                            prev === s.name ? "" : s.name,
+                          )
+                        }
+                        aria-pressed={selected}
+                        className={cn(
+                          "chip transition-all hover:scale-105",
+                          selected && "ring-2 ring-offset-1",
+                        )}
+                        style={{
+                          backgroundColor: `${s.color}18`,
+                          color: s.color,
+                          ...(selected ? { borderColor: s.color } : {}),
+                        }}
+                      >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: s.color }}
+                          aria-hidden="true"
+                        />
+                        {s.name}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1003,7 +977,6 @@ export const UploadPage = () => {
         </Card>
       </motion.div>
 
-      {/* Custom Delete Confirmation Modal */}
       <AnimatePresence>
         {docToDelete && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -1029,7 +1002,11 @@ export const UploadPage = () => {
                     Delete Document
                   </h3>
                   <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Are you sure you want to delete <span className="font-semibold text-slate-700 dark:text-slate-200">"{docToDelete.name}"</span>? This action cannot be undone.
+                    Are you sure you want to delete{" "}
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      "{docToDelete.name}"
+                    </span>
+                    ? This action cannot be undone.
                   </p>
                 </div>
               </div>
@@ -1054,7 +1031,6 @@ export const UploadPage = () => {
         )}
       </AnimatePresence>
 
-      {/* Custom Rename Modal */}
       <AnimatePresence>
         {docToRename && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -1329,7 +1305,6 @@ const CompletedDocCard = ({
   onDelete,
 }) => {
   const subject = subjects.find((s) => s.name === doc.subject);
-  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
     <motion.div whileHover={{ y: -3 }}>
@@ -1434,3 +1409,5 @@ const CompletedDocCard = ({
     </motion.div>
   );
 };
+
+export default UploadPage;
