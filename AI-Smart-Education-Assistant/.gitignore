@@ -34,3 +34,9 @@ out/
 backend/uploads/
 backend/chroma_data/
 
+# Local-only documentation & PDFs (excluded from GitHub)
+*.pdf
+PRD/
+docs/
+
+
