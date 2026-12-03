@@ -1,21 +1,49 @@
 import { api } from "./apiClient";
 
 export const authService = {
-  async login(email, password) {
-    return api.post("/auth/login", { email, password });
-  },
-
-  async register(name, email, password) {
-    return api.post("/auth/register", { 
-      full_name: name, 
-      email: email, 
-      password: password, 
-      confirm_password: password 
+  async login(email, password, rememberMe = false) {
+    return api.post("/auth/login", {
+      email: String(email || "").trim(),
+      password,
+      remember_me: Boolean(rememberMe),
     });
   },
 
+  async verifyTwoFactor(tempToken, code) {
+    return api.post("/auth/2fa/verify", { temp_token: tempToken, code });
+  },
+
+  async register(name, email, password, confirmPassword) {
+    return api.post("/auth/register", {
+      full_name: String(name || "").trim(),
+      email: String(email || "").trim(),
+      password,
+      confirm_password: confirmPassword ?? password,
+    });
+  },
+
+  async verifyEmail(tokenOrPayload) {
+    if (tokenOrPayload && typeof tokenOrPayload === "object") {
+      return api.post("/auth/verify-email", {
+        email: String(tokenOrPayload.email || "").trim(),
+        code: String(tokenOrPayload.code || "").trim(),
+      });
+    }
+    return api.post("/auth/verify-email", { token: tokenOrPayload });
+  },
+
+  async resendVerification(email) {
+    return api.post("/auth/resend-verification", {
+      email: String(email || "").trim(),
+    });
+  },
+
+  async getOAuthUrl(provider) {
+    return api.get(`/auth/oauth/${provider}/url`);
+  },
+
   async logout() {
-    return api.post("/auth/logout");
+    return api.post("/auth/logout", {});
   },
 
   async getCurrentUser() {
@@ -23,11 +51,13 @@ export const authService = {
   },
 
   async forgotPassword(email) {
-    return api.post("/auth/forgot-password", { email });
+    return api.post("/auth/forgot-password", {
+      email: String(email || "").trim(),
+    });
   },
 
   async refresh(refreshToken) {
-    return api.post("/auth/refresh", { refresh_token: refreshToken });
+    return api.post("/auth/refresh", refreshToken ? { refresh_token: refreshToken } : {});
   },
 
   async resetPassword(token, newPassword, confirmPassword) {

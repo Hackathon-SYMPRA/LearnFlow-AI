@@ -69,6 +69,11 @@ const ResetPasswordPage = lazy(() =>
     default: m.ResetPasswordPage,
   })),
 );
+const VerifyEmailPage = lazy(() =>
+  import("@/pages/VerifyEmailPage").then((m) => ({
+    default: m.VerifyEmailPage,
+  })),
+);
 const SessionExpiredPage = lazy(() =>
   import("@/pages/SessionExpiredPage").then((m) => ({
     default: m.SessionExpiredPage,
@@ -110,6 +115,11 @@ export const AppRouter = () => {
           <Route
             path="/reset-password"
             element={<GuestRoute>{withSuspense(ResetPasswordPage)}</GuestRoute>}
+          />
+
+          <Route
+            path="/verify-email"
+            element={withSuspense(VerifyEmailPage)}
           />
 
           <Route

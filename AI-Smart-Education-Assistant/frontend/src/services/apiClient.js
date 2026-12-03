@@ -1,12 +1,23 @@
 import axios from "axios";
 import { API_BASE_URL, AXIOS_TIMEOUT, STORAGE_KEYS } from "@/constants";
-import { storage } from "@/utils/storage";
+import { clearAuthSession, sessionStorage as tabStorage } from "@/utils/storage";
+
+const SAFE_METHODS = new Set(["get", "head", "options"]);
+
+export const readCsrfToken = () => {
+  if (typeof document !== "undefined") {
+    const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+    if (match) return decodeURIComponent(match[1]);
+  }
+  return tabStorage.get("edumind_csrf_token", "") || "";
+};
 
 class ApiClient {
   constructor() {
     this.instance = axios.create({
       baseURL: API_BASE_URL,
       timeout: AXIOS_TIMEOUT,
+      withCredentials: true,
       headers: {
         "Content-Type": "application/json",
       },
@@ -18,9 +29,16 @@ class ApiClient {
   setupInterceptors() {
     this.instance.interceptors.request.use(
       (config) => {
-        const token = storage.get(STORAGE_KEYS.TOKEN);
+        const token = tabStorage.get(STORAGE_KEYS.TOKEN);
         if (token && config.headers) {
           config.headers.Authorization = `Bearer ${token}`;
+        }
+        const method = String(config.method || "get").toLowerCase();
+        if (!SAFE_METHODS.has(method) && config.headers) {
+          const csrf = readCsrfToken();
+          if (csrf) {
+            config.headers["X-CSRF-Token"] = csrf;
+          }
         }
         return config;
       },
@@ -36,41 +54,44 @@ class ApiClient {
           originalRequest &&
           !originalRequest._retry &&
           !originalRequest.url?.includes("/auth/login") &&
-          !originalRequest.url?.includes("/auth/refresh")
+          !originalRequest.url?.includes("/auth/refresh") &&
+          !originalRequest.url?.includes("/auth/register")
         ) {
-          const refreshToken = storage.get(STORAGE_KEYS.REFRESH_TOKEN);
-          if (refreshToken) {
-            originalRequest._retry = true;
-            try {
-              const refreshRes = await axios.post(`${API_BASE_URL}/auth/refresh`, {
-                refresh_token: refreshToken,
-              });
-              const tokens = refreshRes.data?.data || refreshRes.data;
-              if (tokens?.access_token) {
-                storage.set(STORAGE_KEYS.TOKEN, tokens.access_token);
-                if (tokens.refresh_token) {
-                  storage.set(STORAGE_KEYS.REFRESH_TOKEN, tokens.refresh_token);
-                }
-                originalRequest.headers.Authorization = `Bearer ${tokens.access_token}`;
-                return this.instance(originalRequest);
-              }
-            } catch {
-              // Refresh failed; proceed to session expired redirect
+          originalRequest._retry = true;
+          try {
+            const csrf = readCsrfToken();
+            const refreshRes = await axios.post(
+              `${API_BASE_URL}/auth/refresh`,
+              {},
+              {
+                withCredentials: true,
+                headers: csrf ? { "X-CSRF-Token": csrf } : {},
+              },
+            );
+            const tokens = refreshRes.data?.data || refreshRes.data;
+            if (tokens?.csrf_token) {
+              tabStorage.set("edumind_csrf_token", tokens.csrf_token);
             }
+            if (tokens?.access_token) {
+              originalRequest.headers.Authorization = `Bearer ${tokens.access_token}`;
+            }
+            return this.instance(originalRequest);
+          } catch {
+            // Refresh failed; proceed to session expired redirect
           }
         }
 
         if (error.response?.status === 401) {
-          storage.remove(STORAGE_KEYS.TOKEN);
-          storage.remove(STORAGE_KEYS.REFRESH_TOKEN);
-          storage.remove(STORAGE_KEYS.USER);
+          const cachedUser = tabStorage.get(STORAGE_KEYS.USER);
+          clearAuthSession(cachedUser?.id || cachedUser?._id || null);
           const path = window.location.pathname;
           if (
             !path.includes("/login") &&
             !path.includes("/register") &&
             !path.includes("/session-expired") &&
             !path.includes("/forgot-password") &&
-            !path.includes("/reset-password")
+            !path.includes("/reset-password") &&
+            !path.includes("/verify-email")
           ) {
             window.location.href = "/session-expired";
           }
@@ -134,7 +155,7 @@ class ApiClient {
         "Content-Type": "multipart/form-data",
         ...(config.headers || {}),
       },
-      timeout: 300000, // 5 minutes for uploads
+      timeout: 300000,
       onUploadProgress: (progressEvent) => {
         if (onProgress && progressEvent.total) {
           const percent = Math.round(
@@ -147,23 +168,38 @@ class ApiClient {
     return response.data;
   }
 
-  stream(url, data, onChunk, onDone, onError) {
-    const token = storage.get(STORAGE_KEYS.TOKEN);
+  stream(url, data, onChunk, onDone, onError, options = {}) {
+    const token = tabStorage.get(STORAGE_KEYS.TOKEN);
+    const csrf = readCsrfToken();
     const controller = new AbortController();
+    const timeoutMs = options.timeoutMs ?? 45000;
+    let timedOut = false;
+    let userAborted = false;
+    const resetTimer = () => {
+      if (timeoutId) clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, timeoutMs);
+    };
+    let timeoutId = null;
+    resetTimer();
+
     fetch(`${API_BASE_URL}${url}`, {
       method: "POST",
+      credentials: "include",
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(csrf ? { "X-CSRF-Token": csrf } : {}),
       },
       body: JSON.stringify(data),
       signal: controller.signal,
     })
       .then(async (response) => {
         if (response.status === 401) {
-          storage.remove(STORAGE_KEYS.TOKEN);
-          storage.remove(STORAGE_KEYS.REFRESH_TOKEN);
-          storage.remove(STORAGE_KEYS.USER);
+          const cachedUser = tabStorage.get(STORAGE_KEYS.USER);
+          clearAuthSession(cachedUser?.id || cachedUser?._id || null);
           const path = window.location.pathname;
           if (!path.includes("/login") && !path.includes("/session-expired")) {
             window.location.href = "/session-expired";
@@ -190,21 +226,32 @@ class ApiClient {
           const { done, value } = await reader.read();
           if (done) {
             streaming = false;
+            if (timeoutId) clearTimeout(timeoutId);
             onDone();
             break;
           }
+          resetTimer();
           onChunk(decoder.decode(value, { stream: true }));
         }
       })
       .catch((err) => {
-        if (err?.name === "AbortError") {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (timedOut) {
+          onError(new Error("AI response timed out. Please retry."));
+          return;
+        }
+        if (err?.name === "AbortError" || userAborted) {
           onDone();
           return;
         }
         onError(err);
       });
 
-    return () => controller.abort();
+    return () => {
+      userAborted = true;
+      if (timeoutId) clearTimeout(timeoutId);
+      controller.abort();
+    };
   }
 }
 

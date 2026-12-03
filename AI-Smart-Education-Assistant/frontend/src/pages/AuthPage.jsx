@@ -23,6 +23,7 @@ import {
 
 import { useAuth } from "@/contexts/AuthContext";
 import { useTheme } from "@/contexts/ThemeContext";
+import { authService } from "@/services";
 import { loginSchema, registerSchema } from "@/utils/validation";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Form";
@@ -96,7 +97,7 @@ const GitHubIcon = () => (
 export const AuthPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { login, register } = useAuth();
+  const { login, verifyTwoFactor, register } = useAuth();
   const { theme, toggleTheme } = useTheme();
   
   const [mode, setMode] = useState(() =>
@@ -105,6 +106,11 @@ export const AuthPage = () => {
   const [showLoginPw, setShowLoginPw] = useState(false);
   const [showRegPw, setShowRegPw] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
+  const [twoFactorTempToken, setTwoFactorTempToken] = useState(null);
+  const [twoFactorCode, setTwoFactorCode] = useState("");
+  const [pendingVerifyEmail, setPendingVerifyEmail] = useState(null);
+  const [verifyCodeInput, setVerifyCodeInput] = useState("");
+  const [verifyingCode, setVerifyingCode] = useState(false);
   
   const [networkError, setNetworkError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
@@ -247,14 +253,41 @@ export const AuthPage = () => {
     setIsSubmittingForm(true);
     setNetworkError(null);
     setSuccessMessage(null);
-    
+    setPendingVerifyEmail(null);
+
     try {
-      await login(data.email, data.password);
+      const result = await login(data.email, data.password, rememberMe);
+      if (result?.requiresTwoFactor) {
+        setTwoFactorTempToken(result.tempToken);
+        setSuccessMessage("Enter the 6-digit code from your authenticator app or a backup code.");
+        return;
+      }
       triggerSuccess("Welcome back to LearnFlow!");
       setTimeout(() => navigate(ROUTES.dashboard, { replace: true }), 1000);
     } catch (error) {
       const msg = extractErrorMessage(error, "Invalid credentials. Please try again.");
+      if (error?.status === 403 && msg.toLowerCase().includes("verify")) {
+        setPendingVerifyEmail(String(data.email || "").trim());
+      }
       triggerError(msg);
+    } finally {
+      setIsSubmittingForm(false);
+    }
+  };
+
+  const onVerify2FA = async (e) => {
+    e.preventDefault();
+    if (!twoFactorTempToken || !twoFactorCode.trim()) return;
+    setIsSubmittingForm(true);
+    setNetworkError(null);
+    try {
+      await verifyTwoFactor(twoFactorTempToken, twoFactorCode.trim());
+      setTwoFactorTempToken(null);
+      setTwoFactorCode("");
+      triggerSuccess("Welcome back to LearnFlow!");
+      setTimeout(() => navigate(ROUTES.dashboard, { replace: true }), 800);
+    } catch (error) {
+      triggerError(extractErrorMessage(error, "Invalid 2FA verification code."));
     } finally {
       setIsSubmittingForm(false);
     }
@@ -264,11 +297,13 @@ export const AuthPage = () => {
     setIsSubmittingForm(true);
     setNetworkError(null);
     setSuccessMessage(null);
-    
+
     try {
-      await register(data.name, data.email, data.password);
-      triggerSuccess("Account created successfully!");
-      setTimeout(() => navigate(ROUTES.dashboard, { replace: true }), 1000);
+      await register(data.name, data.email, data.password, data.confirmPassword);
+      setPendingVerifyEmail(String(data.email || "").trim());
+      setSuccessMessage("Account created! Please check your email for a verification link before signing in.");
+      setMode("login");
+      if (soundEnabled) playSound("success");
     } catch (error) {
       const msg = extractErrorMessage(error, "Registration failed. Please try again.");
       triggerError(msg);
@@ -276,6 +311,60 @@ export const AuthPage = () => {
       setIsSubmittingForm(false);
     }
   };
+
+  const handleResendVerification = async () => {
+    if (!pendingVerifyEmail) return;
+    setNetworkError(null);
+    try {
+      await authService.resendVerification(pendingVerifyEmail);
+      setSuccessMessage(`Verification code & link resent to ${pendingVerifyEmail}.`);
+    } catch (error) {
+      triggerError(extractErrorMessage(error, "Could not resend verification email."));
+    }
+  };
+
+  const handleVerifyCode = async () => {
+    if (!pendingVerifyEmail || !verifyCodeInput.trim() || verifyingCode) return;
+    setVerifyingCode(true);
+    setNetworkError(null);
+    try {
+      await authService.verifyEmail({
+        email: pendingVerifyEmail,
+        code: verifyCodeInput.trim(),
+      });
+      setPendingVerifyEmail(null);
+      setVerifyCodeInput("");
+      setSuccessMessage("Email verified successfully! You can now sign in.");
+      if (soundEnabled) playSound("success");
+    } catch (error) {
+      triggerError(extractErrorMessage(error, "Invalid or expired verification code."));
+    } finally {
+      setVerifyingCode(false);
+    }
+  };
+
+  const handleOAuth = async (provider) => {
+    setNetworkError(null);
+    try {
+      const res = await authService.getOAuthUrl(provider);
+      const url = res?.data?.url;
+      if (url) {
+        window.location.href = url;
+      } else {
+        triggerError(`Could not initialize ${provider} sign-in.`);
+      }
+    } catch (error) {
+      triggerError(extractErrorMessage(error, `${provider} OAuth is not available.`));
+    }
+  };
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const oauthErr = params.get("oauth_error");
+    if (oauthErr) {
+      setNetworkError(`OAuth sign-in error: ${oauthErr}`);
+    }
+  }, [location.search]);
 
   const toggleMode = (m) => {
     if (soundEnabled) playSound("click");
@@ -409,6 +498,39 @@ export const AuthPage = () => {
               )}
             </AnimatePresence>
 
+            {pendingVerifyEmail && (
+              <div className="mb-4 rounded-xl border border-primary-500/30 bg-primary-500/10 p-3 text-xs text-primary-700 dark:text-primary-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span>Need a new verification code or link for {pendingVerifyEmail}?</span>
+                  <button
+                    type="button"
+                    onClick={handleResendVerification}
+                    className="font-semibold underline hover:text-primary-500 shrink-0"
+                  >
+                    Resend Email
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    maxLength={6}
+                    placeholder="Enter 6-digit code"
+                    value={verifyCodeInput}
+                    onChange={(e) => setVerifyCodeInput(e.target.value.replace(/\D/g, ""))}
+                    className="input-base h-8 text-xs font-mono tracking-widest flex-1"
+                  />
+                  <button
+                    type="button"
+                    disabled={verifyingCode || verifyCodeInput.length < 6}
+                    onClick={handleVerifyCode}
+                    className="h-8 px-3 rounded-lg bg-primary-600 text-white font-semibold hover:bg-primary-700 disabled:opacity-50 shrink-0"
+                  >
+                    {verifyingCode ? "Verifying..." : "Verify Code"}
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className={`flex rounded-xl p-1 mb-8 relative ${theme === 'dark' ? 'border border-slate-700/50 bg-slate-950/50' : 'bg-slate-100'}`}>
               <motion.div 
                 className={`absolute inset-y-1 left-1 rounded-lg shadow-sm w-[calc(50%-4px)] ${theme === 'dark' ? 'bg-slate-800 border border-slate-700' : 'bg-white'}`}
@@ -433,7 +555,31 @@ export const AuthPage = () => {
             </div>
 
             <AnimatePresence mode="wait">
-              {mode === "login" ? (
+              {twoFactorTempToken ? (
+                <motion.form key="twofa" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} onSubmit={onVerify2FA} className="space-y-4 relative z-10">
+                  <Input
+                    label="Two-Factor Verification Code"
+                    placeholder="123456 or XXXX-XXXX"
+                    leftIcon={<Lock className="h-4 w-4 text-slate-400" />}
+                    value={twoFactorCode}
+                    onChange={(e) => setTwoFactorCode(e.target.value)}
+                    className={theme === 'dark' ? "bg-slate-950/50 border-slate-700 text-white placeholder:text-slate-500" : "bg-white"}
+                  />
+                  <Button type="submit" fullWidth disabled={isSubmittingForm || !twoFactorCode.trim()}>
+                    {isSubmittingForm ? "Verifying..." : "Verify & Sign In"}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTwoFactorTempToken(null);
+                      setTwoFactorCode("");
+                    }}
+                    className="w-full text-xs text-slate-400 hover:text-slate-200"
+                  >
+                    Back to Password Login
+                  </button>
+                </motion.form>
+              ) : mode === "login" ? (
                 <motion.form key="login" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} onSubmit={loginForm.handleSubmit(onLogin)} className="space-y-5 relative z-10">
                   <Input
                     label="Email" type="email" placeholder="you@example.com"
@@ -557,10 +703,18 @@ export const AuthPage = () => {
             </div>
 
             <div className="mt-6 grid grid-cols-2 gap-3">
-              <button disabled className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border transition-colors opacity-70 cursor-not-allowed ${theme === 'dark' ? 'bg-slate-900/50 border-slate-700/50 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}`}>
+              <button
+                type="button"
+                onClick={() => handleOAuth("google")}
+                className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border transition-colors ${theme === 'dark' ? 'bg-slate-900/50 border-slate-700/50 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+              >
                 <GoogleIcon /> <span className="text-sm font-medium">Google</span>
               </button>
-              <button disabled className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border transition-colors opacity-70 cursor-not-allowed ${theme === 'dark' ? 'bg-slate-900/50 border-slate-700/50 text-slate-300' : 'bg-white border-slate-200 text-slate-700'}`}>
+              <button
+                type="button"
+                onClick={() => handleOAuth("github")}
+                className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border transition-colors ${theme === 'dark' ? 'bg-slate-900/50 border-slate-700/50 text-slate-200 hover:bg-slate-800' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+              >
                 <GitHubIcon /> <span className="text-sm font-medium">GitHub</span>
               </button>
             </div>

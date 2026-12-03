@@ -38,6 +38,41 @@ export const storage = {
   },
 };
 
+export const getUserStorageKey = (baseKey, userId) => {
+  return userId ? `${baseKey}:${userId}` : baseKey;
+};
+
+const USER_SCOPED_KEYS = [
+  STORAGE_KEYS.CURRENT_SUBJECT,
+  STORAGE_KEYS.PINNED_CHATS,
+  STORAGE_KEYS.RECENT_SEARCHES,
+  STORAGE_KEYS.NOTIFICATIONS,
+  STORAGE_KEYS.SUBJECTS,
+  STORAGE_KEYS.FAVORITE_DOCS,
+  STORAGE_KEYS.LAST_CHAT_SESSION,
+];
+
+export const clearAuthSession = (userId = null) => {
+  const authKeys = [
+    STORAGE_KEYS.TOKEN,
+    STORAGE_KEYS.REFRESH_TOKEN,
+    STORAGE_KEYS.USER,
+    "edumind_csrf_token",
+  ];
+  authKeys.forEach((key) => {
+    sessionStorage.remove(key);
+    storage.remove(key);
+  });
+  USER_SCOPED_KEYS.forEach((key) => {
+    storage.remove(key);
+    sessionStorage.remove(key);
+    if (userId) {
+      storage.remove(getUserStorageKey(key, userId));
+      sessionStorage.remove(getUserStorageKey(key, userId));
+    }
+  });
+};
+
 export const sessionStorage = {
   get(key, defaultValue = null) {
     try {

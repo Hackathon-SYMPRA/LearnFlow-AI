@@ -1,11 +1,12 @@
 from typing import Optional, Dict, Any
 import re
+from datetime import datetime, timezone
+import uuid
 from pymongo.errors import DuplicateKeyError
 from app.db.mongodb import get_database
 from app.models.user import UserInDB, UserCreate
 from app.core.security import get_password_hash
-from datetime import datetime, timezone
-import uuid
+
 
 class UserRepository:
     def __init__(self):
@@ -38,10 +39,16 @@ class UserRepository:
             return UserInDB(**user_dict)
         return None
 
-    async def create(self, user_in: UserCreate) -> UserInDB:
+    async def create(
+        self,
+        user_in: UserCreate,
+        *,
+        is_verified: bool = True,
+        oauth_providers: Optional[Dict[str, str]] = None,
+    ) -> UserInDB:
         collection = self._get_collection()
         now = datetime.now(timezone.utc)
-        
+
         user_dict = {
             "_id": str(uuid.uuid4()),
             "email": str(user_in.email).strip().lower(),
@@ -50,9 +57,20 @@ class UserRepository:
             "course": user_in.course,
             "semester": user_in.semester,
             "avatar": user_in.avatar,
+            "default_subject": user_in.default_subject,
+            "daily_study_goal": user_in.daily_study_goal if user_in.daily_study_goal is not None else 4.0,
             "hashed_password": get_password_hash(user_in.password),
             "role": "Student",
             "status": "Active",
+            "is_verified": bool(is_verified),
+            "token_version": 1,
+            "password_changed_at": now,
+            "oauth_providers": dict(oauth_providers or {}),
+            "totp_enabled": False,
+            "totp_secret": None,
+            "totp_backup_codes": [],
+            "failed_login_attempts": 0,
+            "locked_until": None,
             "created_at": now,
             "updated_at": now,
             "last_login": None,
@@ -68,17 +86,21 @@ class UserRepository:
         safe_data = dict(update_data)
         safe_data.pop("_id", None)
         safe_data.pop("id", None)
+        now = datetime.now(timezone.utc)
+
         if "email" in safe_data and safe_data["email"] is not None:
             safe_data["email"] = str(safe_data["email"]).strip().lower()
-        safe_data["updated_at"] = datetime.now(timezone.utc)
-        
+        safe_data["updated_at"] = now
+
         if "password" in safe_data:
             safe_data["hashed_password"] = get_password_hash(safe_data.pop("password"))
+            safe_data["password_changed_at"] = now
+            existing = await self.get_by_id(user_id)
+            next_tv = (getattr(existing, "token_version", 1) if existing else 1) + 1
+            safe_data["token_version"] = next_tv
 
-        await collection.update_one(
-            {"_id": user_id},
-            {"$set": safe_data}
-        )
+        await collection.update_one({"_id": user_id}, {"$set": safe_data})
         return await self.get_by_id(user_id)
+
 
 user_repo = UserRepository()
