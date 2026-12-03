@@ -219,5 +219,18 @@ class TestAuthAndSecurity(unittest.TestCase):
             self.assertEqual(ex_replay.status_code, 401)
 
 
+    def test_collection_routes_never_emit_cross_origin_307(self):
+        for ep in (
+            "/api/v1/study-plans",
+            "/api/v1/documents",
+            "/api/v1/subjects",
+            "/api/v1/notifications",
+            "/api/v1/settings",
+        ):
+            r = self.client.get(ep, follow_redirects=False)
+            self.assertNotEqual(r.status_code, 307, f"{ep} should not emit 307 redirect")
+            self.assertEqual(r.status_code, 401)
+
+
 if __name__ == "__main__":
     unittest.main()

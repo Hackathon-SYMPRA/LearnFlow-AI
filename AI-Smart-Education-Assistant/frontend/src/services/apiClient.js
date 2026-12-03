@@ -6,6 +6,8 @@ const SAFE_METHODS = new Set(["get", "head", "options"]);
 
 // Ephemeral in-memory access token fallback (never stored in localStorage/sessionStorage)
 let memoryAccessToken = null;
+// Single-flight refresh promise prevents concurrent dashboard requests from racing single-use refresh rotation
+let refreshPromise = null;
 
 export const setMemoryAccessToken = (token) => {
   memoryAccessToken = token || null;
@@ -56,25 +58,42 @@ class ApiClient {
       (response) => response,
       async (error) => {
         const originalRequest = error.config;
+        const reqUrl = String(originalRequest?.url || "");
+        const isAuthCredentialEndpoint =
+          reqUrl.includes("/auth/login") ||
+          reqUrl.includes("/auth/refresh") ||
+          reqUrl.includes("/auth/register") ||
+          reqUrl.includes("/auth/2fa/verify") ||
+          reqUrl.includes("/auth/oauth/");
+
+        let refreshAttempted = false;
+        let refreshFailed = false;
+
         if (
           error.response?.status === 401 &&
           originalRequest &&
           !originalRequest._retry &&
-          !originalRequest.url?.includes("/auth/login") &&
-          !originalRequest.url?.includes("/auth/refresh") &&
-          !originalRequest.url?.includes("/auth/register")
+          !isAuthCredentialEndpoint
         ) {
           originalRequest._retry = true;
+          refreshAttempted = true;
           try {
-            const csrf = readCsrfToken();
-            const refreshRes = await axios.post(
-              `${API_BASE_URL}/auth/refresh`,
-              {},
-              {
-                withCredentials: true,
-                headers: csrf ? { "X-CSRF-Token": csrf } : {},
-              },
-            );
+            if (!refreshPromise) {
+              const csrf = readCsrfToken();
+              refreshPromise = axios
+                .post(
+                  `${API_BASE_URL}/auth/refresh`,
+                  {},
+                  {
+                    withCredentials: true,
+                    headers: csrf ? { "X-CSRF-Token": csrf } : {},
+                  },
+                )
+                .finally(() => {
+                  refreshPromise = null;
+                });
+            }
+            const refreshRes = await refreshPromise;
             const tokens = refreshRes.data?.data || refreshRes.data;
             if (tokens?.csrf_token) {
               tabStorage.set("edumind_csrf_token", tokens.csrf_token);
@@ -85,11 +104,18 @@ class ApiClient {
             }
             return this.instance(originalRequest);
           } catch {
-            // Refresh failed; proceed to session expired redirect
+            refreshFailed = true;
           }
         }
 
-        if (error.response?.status === 401) {
+        if (
+          error.response?.status === 401 &&
+          !reqUrl.includes("/auth/login") &&
+          !reqUrl.includes("/auth/register") &&
+          !reqUrl.includes("/auth/2fa/verify") &&
+          !reqUrl.includes("/auth/oauth/") &&
+          (!refreshAttempted || refreshFailed || originalRequest?._retry)
+        ) {
           const hadActiveSession = Boolean(memoryAccessToken || tabStorage.get(STORAGE_KEYS.USER));
           setMemoryAccessToken(null);
           const cachedUser = tabStorage.get(STORAGE_KEYS.USER);

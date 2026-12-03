@@ -19,7 +19,11 @@ from app.core.exceptions import (
     validation_exception_handler,
 )
 from app.core.limiter import limiter
-from app.core.middleware import RequestLoggingMiddleware, SecurityHeadersMiddleware
+from app.core.middleware import (
+    RequestLoggingMiddleware,
+    SecurityHeadersMiddleware,
+    TrailingSlashNormalizeMiddleware,
+)
 from app.db.chromadb import chroma_db
 from app.db.mongodb import close_mongo_connection, connect_to_mongo, db as mongo_holder
 
@@ -53,6 +57,7 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestLoggingMiddleware)
+app.add_middleware(TrailingSlashNormalizeMiddleware)
 
 # Explicit CORS origins (never wildcard in credentialed browser mode)
 origins = [str(origin) for origin in (settings.ALLOWED_ORIGINS or []) if origin and origin != "*"]

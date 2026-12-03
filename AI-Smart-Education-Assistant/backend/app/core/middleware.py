@@ -3,12 +3,36 @@ import time
 import uuid
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.types import ASGIApp
+from starlette.routing import Match
+from starlette.types import ASGIApp, Receive, Scope, Send
 from app.core.config import settings
 
 _log_level = getattr(logging, str(settings.LOG_LEVEL).upper(), logging.INFO)
 logging.basicConfig(level=_log_level)
 logger = logging.getLogger(__name__)
+
+
+class TrailingSlashNormalizeMiddleware:
+    """Resolve missing trailing slashes in-process so proxies never receive cross-origin 307 redirects."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            if len(path) > 1 and not path.endswith("/"):
+                app_obj = scope.get("app")
+                routes = getattr(getattr(app_obj, "router", None), "routes", None) or getattr(app_obj, "routes", [])
+                if routes and not any(r.matches(scope)[0] == Match.FULL for r in routes):
+                    alt_scope = dict(scope)
+                    alt_scope["path"] = f"{path}/"
+                    if any(r.matches(alt_scope)[0] in (Match.FULL, Match.PARTIAL) for r in routes):
+                        scope["path"] = f"{path}/"
+                        raw_path = scope.get("raw_path")
+                        if isinstance(raw_path, bytes) and not raw_path.endswith(b"/"):
+                            scope["raw_path"] = raw_path + b"/"
+        await self.app(scope, receive, send)
 
 
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
