@@ -47,9 +47,8 @@ export const chatMessageSchema = z.object({
 
 export const generateQuizSchema = z
   .object({
-    documentIds: z
-      .array(z.string())
-      .min(1, "Please select at least one document"),
+    documentIds: z.array(z.string()).default([]),
+    noteId: z.string().optional(),
     subject: z.string().optional(),
     topic: z
       .string()
@@ -67,6 +66,17 @@ export const generateQuizSchema = z
     examDuration: z.number().optional(),
     autoSubmit: z.boolean().default(true),
   })
+  .refine(
+    (data) =>
+      (data.documentIds && data.documentIds.length > 0) ||
+      Boolean(data.noteId && data.noteId.trim()) ||
+      Boolean(data.subject && data.subject.trim()) ||
+      Boolean(data.topic && data.topic.trim()),
+    {
+      message: "Please select at least one document, note, subject, or topic",
+      path: ["documentIds"],
+    },
+  )
   .refine((data) => !data.examMode || (data.examMode && data.examDuration), {
     message: "Exam duration is required when exam mode is enabled",
     path: ["examDuration"],

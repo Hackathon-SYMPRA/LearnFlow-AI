@@ -51,6 +51,7 @@ export const ChatInput = ({
   onStop,
   placeholder,
   disabled,
+  allowVoiceInput = true,
 }) => {
   const [value, setValue] = useState("");
   const [rows, setRows] = useState(MIN_ROWS);
@@ -300,16 +301,18 @@ export const ChatInput = ({
               }}
             />
 
-            <button
-              type="button"
-              onClick={() => setRecordingOpen(true)}
-              disabled={disabled || isStreaming}
-              className="flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              aria-label="Voice input"
-              title="Voice input"
-            >
-              <Mic className="h-4 w-4" />
-            </button>
+            {allowVoiceInput && (
+              <button
+                type="button"
+                onClick={() => setRecordingOpen(true)}
+                disabled={disabled || isStreaming}
+                className="flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Voice input"
+                title="Voice input"
+              >
+                <Mic className="h-4 w-4" />
+              </button>
+            )}
 
             <div className="relative" ref={suggestionsRef}>
               <button

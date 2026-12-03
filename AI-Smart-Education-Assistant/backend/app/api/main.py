@@ -14,6 +14,9 @@ from app.api.routers import (
     monitoring,
     notifications,
     settings,
+    notes,
+    mindmaps,
+    mock_tests,
 )
 
 api_router = APIRouter()
@@ -31,3 +34,6 @@ api_router.include_router(search.router, prefix='/search', tags=['search'])
 api_router.include_router(monitoring.router, prefix='/monitoring', tags=['monitoring'])
 api_router.include_router(notifications.router, prefix='/notifications', tags=['notifications'])
 api_router.include_router(settings.router, prefix='/settings', tags=['settings'])
+api_router.include_router(notes.router, prefix='/notes', tags=['notes'])
+api_router.include_router(mindmaps.router, prefix='/mindmaps', tags=['mindmaps'])
+api_router.include_router(mock_tests.router, prefix='/mock-tests', tags=['mock_tests'])

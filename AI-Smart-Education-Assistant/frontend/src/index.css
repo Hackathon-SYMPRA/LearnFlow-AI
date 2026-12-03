@@ -10,7 +10,6 @@
     scroll-behavior: smooth;
   }
 
-
   body {
     @apply bg-white text-slate-900 antialiased;
     -webkit-font-smoothing: antialiased;
@@ -107,5 +106,46 @@
 
   .text-balance {
     text-wrap: balance;
+  }
+}
+
+/* Global Compact Mode (M15-Q06, M16-Q10) */
+html.compact body {
+  font-size: 0.9375rem;
+}
+
+html.compact .card {
+  border-radius: 0.625rem;
+}
+
+html.compact main {
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+}
+
+html.compact .input-base {
+  padding: 0.45rem 0.75rem;
+}
+
+/* Global Reduced Motion Support + OS prefers-reduced-motion (M15-Q07, M15-Q08, M16-Q11) */
+html.reduce-motion,
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html,
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

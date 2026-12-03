@@ -13,57 +13,6 @@ import {
 } from "lucide-react";
 import { cn } from "@/utils/format";
 
-const DEFAULT_RELATED = [
-  {
-    id: "r1",
-    name: "Calculus_Chapter3_Limits.pdf",
-    pages: 42,
-    subject: "Mathematics",
-  },
-  {
-    id: "r2",
-    name: "LinearAlgebra_Vectors_Notes.docx",
-    pages: 18,
-    subject: "Mathematics",
-  },
-  {
-    id: "r3",
-    name: "Physics_Mechanics_StudyGuide.pdf",
-    pages: 67,
-    subject: "Physics",
-  },
-  {
-    id: "r4",
-    name: "Chemistry_Bonding_Summary.pdf",
-    pages: 24,
-    subject: "Chemistry",
-  },
-];
-
-const DEFAULT_TOPICS = [
-  "Derivatives",
-  "Chain Rule",
-  "Limits",
-  "Continuity",
-  "Integration",
-  "Applications",
-];
-
-const DEFAULT_TIPS = [
-  {
-    id: "t1",
-    text: "Always verify continuity before applying L\u2019H\u00f4pital\u2019s rule on limits.",
-  },
-  {
-    id: "t2",
-    text: "Remember the chain rule when differentiating composite functions step by step.",
-  },
-  {
-    id: "t3",
-    text: "Sketch graphs of functions first to visually estimate limit behaviour.",
-  },
-];
-
 const getConfidenceTone = (c) => {
   if (typeof c !== "number") {
     return {
@@ -103,9 +52,11 @@ export const CitationPanel = ({
   open = true,
   onClose,
   onSelectDocument,
-  relatedDocuments = DEFAULT_RELATED,
-  topics = DEFAULT_TOPICS,
-  examTips = DEFAULT_TIPS,
+  onOpenDocument,
+  onTopicClick,
+  relatedDocuments = [],
+  topics = [],
+  examTips = [],
 }) => {
   const [expandedIdx, setExpandedIdx] = useState(0);
   const [snippetOpen, setSnippetOpen] = useState(null);
@@ -240,7 +191,19 @@ export const CitationPanel = ({
                                   <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-4">
                                     {c.text}
                                   </p>
-                                  <div className="mt-2 flex justify-end">
+                                  <div className="mt-2 flex items-center justify-end gap-3">
+                                    {onOpenDocument && c.document_id && (
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          onOpenDocument(c);
+                                        }}
+                                        className="inline-flex items-center gap-1 text-xs font-medium text-accent-600 dark:text-accent-400 hover:underline"
+                                      >
+                                        Open doc
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -270,29 +233,35 @@ export const CitationPanel = ({
                 <BookMarked className="h-3.5 w-3.5" />
                 Related Documents
               </h4>
-              <div className="space-y-1.5">
-                {relatedDocuments.map((doc) => (
-                  <button
-                    key={doc.id}
-                    type="button"
-                    onClick={() => onSelectDocument?.(doc)}
-                    className="w-full flex items-center gap-3 rounded-lg p-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-left"
-                  >
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-secondary-100 text-secondary-600 dark:bg-secondary-950/60 dark:text-secondary-400">
-                      <FileText className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-slate-800 dark:text-slate-200">
-                        {doc.name}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {doc.subject}
-                        {doc.pages ? ` \u2022 ${doc.pages} pages` : ""}
-                      </p>
-                    </div>
-                  </button>
-                ))}
-              </div>
+              {relatedDocuments.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  No uploaded documents yet. Upload study files to ground AI answers.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {relatedDocuments.map((doc) => (
+                    <button
+                      key={doc.id}
+                      type="button"
+                      onClick={() => onSelectDocument?.(doc)}
+                      className="w-full flex items-center gap-3 rounded-lg p-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition text-left"
+                    >
+                      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-secondary-100 text-secondary-600 dark:bg-secondary-950/60 dark:text-secondary-400">
+                        <FileText className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-medium text-slate-800 dark:text-slate-200">
+                          {doc.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {doc.subject}
+                          {doc.pages ? ` \u2022 ${doc.pages} pages` : ""}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
 
             <section>
@@ -300,37 +269,47 @@ export const CitationPanel = ({
                 <Sparkles className="h-3.5 w-3.5" />
                 Topics Mentioned
               </h4>
-              <div className="flex flex-wrap gap-1.5">
-                {topics.map((t) => (
-                  <span
-                    key={t}
-                    className="chip bg-primary-50 text-primary-700 dark:bg-primary-950/50 dark:text-primary-300 border border-primary-100 dark:border-primary-900/50"
-                  >
-                    {t}
-                  </span>
-                ))}
-              </div>
+              {topics.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Topics mentioned in the AI answer will appear here automatically.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {topics.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => onTopicClick?.(t)}
+                      className="chip bg-primary-50 text-primary-700 dark:bg-primary-950/50 dark:text-primary-300 border border-primary-100 dark:border-primary-900/50 hover:bg-primary-100 dark:hover:bg-primary-900/60 transition cursor-pointer"
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
 
-            <section>
-              <div className="rounded-xl bg-gradient-to-br from-amber-50 to-orange-50 dark:from-amber-950/40 dark:to-orange-950/30 border border-amber-200 dark:border-amber-900/40 p-4">
-                <h4 className="flex items-center gap-1.5 text-sm font-semibold text-amber-800 dark:text-amber-300">
-                  <Lightbulb className="h-4 w-4" />
-                  Exam Tips
-                </h4>
-                <ul className="mt-3 space-y-2">
-                  {examTips.map((tip) => (
-                    <li
-                      key={tip.id}
-                      className="flex gap-2 text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/90"
-                    >
-                      <span className="mt-0.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
-                      <span>{tip.text}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </section>
+            {examTips.length > 0 && (
+              <section>
+                <div className="rounded-xl bg-gradient-to-br from-amber-50 to-orange-50 dark:from-amber-950/40 dark:to-orange-950/30 border border-amber-200 dark:border-amber-900/40 p-4">
+                  <h4 className="flex items-center gap-1.5 text-sm font-semibold text-amber-800 dark:text-amber-300">
+                    <Lightbulb className="h-4 w-4" />
+                    Exam Tips
+                  </h4>
+                  <ul className="mt-3 space-y-2">
+                    {examTips.map((tip, tidx) => (
+                      <li
+                        key={tip.id || tidx}
+                        className="flex gap-2 text-xs leading-relaxed text-amber-900/90 dark:text-amber-200/90"
+                      >
+                        <span className="mt-0.5 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                        <span>{tip.text || tip}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </section>
+            )}
           </div>
 
           <AnimatePresence>

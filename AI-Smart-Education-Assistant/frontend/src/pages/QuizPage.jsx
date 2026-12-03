@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -36,10 +37,11 @@ import {
   Star,
   Search,
 } from "lucide-react";
-import { SUBJECTS, SUBJECT_COLORS } from "@/constants";
+import { SUBJECTS, SUBJECT_COLORS, ROUTES } from "@/constants";
 import { generateQuizSchema } from "@/utils/validation";
-import { documentService, quizService } from "@/services";
+import { documentService, quizService, subjectService, noteService } from "@/services";
 import { useSympraVoice } from "@/contexts/SympraVoiceContext";
+import { useApp } from "@/contexts/AppContext";
 import { Button } from "@/components/ui/Button";
 import {
   Card,
@@ -173,16 +175,21 @@ const getRank = (score) => {
 };
 
 export const QuizPage = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { invalidateScope } = useApp();
   const [state, setState] = useState("config");
   const [questions, setQuestions] = useState([]);
   const [currentQ, setCurrentQ] = useState(0);
   const [answers, setAnswers] = useState({});
+  const [serverGrading, setServerGrading] = useState(null);
   const [flagged, setFlagged] = useState(new Set());
   const [bookmarked, setBookmarked] = useState(new Set());
   const [examMode, setExamMode] = useState(false);
   const [timeLeft, setTimeLeft] = useState(0);
   const [totalTime, setTotalTime] = useState(0);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isSubmittingQuiz, setIsSubmittingQuiz] = useState(false);
   const [processingSteps, setProcessingSteps] = useState([
     { label: "Reading notes from documents", done: false },
     { label: "Finding key concepts", done: false },
@@ -190,6 +197,8 @@ export const QuizPage = () => {
     { label: "Finalizing quiz", done: false },
   ]);
   const [documents, setDocuments] = useState([]);
+  const [userSubjects, setUserSubjects] = useState([]);
+  const [savedNotes, setSavedNotes] = useState([]);
   const [recentQuizzes, setRecentQuizzes] = useState([]);
   const [currentQuizId, setCurrentQuizId] = useState(null);
   const [searchedDoc, setSearchedDoc] = useState("");
@@ -199,6 +208,53 @@ export const QuizPage = () => {
   const runGenerationStepsRef = React.useRef(null);
   const handleFinishQuizRef = React.useRef(null);
 
+  const mapServerQuestion = React.useCallback((q, idx, fallbackTopic = "General") => {
+    const qtype = String(q.type || q.question_type || "mcq").toLowerCase();
+    const opts = Array.isArray(q.options) ? q.options.map((o) => String(o)) : [];
+    let correctVal = q.correctAnswer;
+    if (qtype === "mcq") {
+      if (typeof correctVal !== "number" && q.answer !== undefined) {
+        const ansStr = String(q.answer).trim();
+        const foundIdx = opts.findIndex((o) => o.toLowerCase().trim() === ansStr.toLowerCase());
+        correctVal = foundIdx !== -1 ? foundIdx : 0;
+      }
+    } else if (qtype === "true-false") {
+      correctVal = String(q.answer ?? q.correctAnswer ?? "True").toLowerCase() === "true";
+    } else if (qtype === "fill-blanks") {
+      const textStr = String(q.question || "");
+      const blankMatches = textStr.match(/_{2,}/g) || ["____"];
+      return {
+        id: q.id || `q-${idx + 1}`,
+        type: "fill-blanks",
+        question: textStr,
+        blanks: blankMatches,
+        options: [],
+        correctAnswer: Array.isArray(q.correctAnswer)
+          ? q.correctAnswer
+          : q.answer
+            ? [String(q.answer)]
+            : [""],
+        explanation: q.explanation || "",
+        sourceDoc: q.sourceDoc || "Study Material",
+        topic: q.topic || fallbackTopic,
+        difficulty: q.difficulty || "medium",
+      };
+    } else {
+      correctVal = q.answer ?? q.correctAnswer ?? "";
+    }
+    return {
+      id: q.id || `q-${idx + 1}`,
+      type: qtype,
+      question: q.question || `Question ${idx + 1}`,
+      options: qtype === "mcq" ? opts.slice(0, 4) : opts,
+      correctAnswer: correctVal,
+      explanation: q.explanation || "",
+      sourceDoc: q.sourceDoc || "Study Material",
+      topic: q.topic || fallbackTopic,
+      difficulty: q.difficulty || "medium",
+    };
+  }, []);
+
   const loadRecentQuizzes = React.useCallback(async () => {
     try {
       const res = await quizService.list();
@@ -207,10 +263,10 @@ export const QuizPage = () => {
         setRecentQuizzes(
           raw.slice(0, 8).map((q) => ({
             id: q.id || q._id,
-            subject: q.subject || q.topic || "General",
+            subject: q.subject_id || q.subject || q.topic || "General",
             score: Math.round(Number(q.score ?? q.percentage ?? 0)),
             questionsCount: Array.isArray(q.questions) ? q.questions.length : Number(q.question_count ?? 0),
-            date: q.created_at || q.updated_at || new Date().toISOString(),
+            date: q.created_date || q.created_at || q.updated_at || new Date().toISOString(),
             title: q.title || q.topic || "Quiz Session",
             questions: Array.isArray(q.questions) ? q.questions : [],
           })),
@@ -222,27 +278,65 @@ export const QuizPage = () => {
   }, []);
 
   useEffect(() => {
-    const fetchDocs = async () => {
+    const fetchInit = async () => {
       try {
-        const res = await documentService.list();
-        const raw = res?.data?.data ?? res?.data ?? [];
-        const mappedDocs = (Array.isArray(raw) ? raw : []).map((doc) => ({
-          id: doc.id || doc._id,
-          name: doc.original_name || doc.file_name || "Unknown Document",
-          subject: doc.subject_id || "General",
-          pages: doc.total_pages || 1,
-          type: doc.file_type || "pdf",
-        }));
-        setDocuments(mappedDocs);
+        const [docRes, subRes, noteRes] = await Promise.all([
+          documentService.list().catch(() => ({ data: [] })),
+          subjectService.list().catch(() => ({ data: [] })),
+          noteService.list({ limit: 40 }).catch(() => ({ data: { items: [] } })),
+        ]);
+        const raw = docRes?.data?.data ?? docRes?.data ?? [];
+        const completedOnly = (Array.isArray(raw) ? raw : []).filter((doc) => {
+          const st = String(doc.processing_status || doc.status || "").toLowerCase();
+          return !st || st === "completed" || st === "ready";
+        });
+        setDocuments(
+          completedOnly.map((doc) => ({
+            id: doc.id || doc._id,
+            name: doc.original_name || doc.file_name || "Unknown Document",
+            subject: doc.subject_id || "General",
+            pages: doc.total_pages || 1,
+            type: doc.file_type || "pdf",
+          })),
+        );
+        const subs = Array.isArray(subRes?.data) ? subRes.data : [];
+        setUserSubjects(subs.map((s) => s.subject_name).filter(Boolean));
+        const notes = noteRes?.data?.items || [];
+        setSavedNotes(Array.isArray(notes) ? notes : []);
+
+        // Restore interrupted in-progress quiz (with server remaining timer!) across browser reload
+        const pendingQuizId = localStorage.getItem("edumind_active_quiz_id");
+        if (pendingQuizId) {
+          try {
+            const qRes = await quizService.getById(pendingQuizId);
+            const qObj = qRes?.data || qRes;
+            if (qObj && (!qObj.attempts || qObj.attempts.length === 0) && Array.isArray(qObj.questions) && qObj.questions.length > 0) {
+              setCurrentQuizId(pendingQuizId);
+              setQuestions(qObj.questions.map((item, idx) => mapServerQuestion(item, idx, qObj.topic || "General")));
+              setAnswers(qObj.draft_answers || {});
+              setServerGrading(null);
+              setExamMode(Boolean(qObj.exam_mode));
+              if (qObj.exam_mode && typeof qObj.remaining_seconds === "number") {
+                setTotalTime(qObj.exam_duration_seconds || qObj.remaining_seconds);
+                setTimeLeft(qObj.remaining_seconds);
+              }
+              setState("quiz");
+            } else {
+              localStorage.removeItem("edumind_active_quiz_id");
+            }
+          } catch {
+            localStorage.removeItem("edumind_active_quiz_id");
+          }
+        }
       } catch {
         toast.error("Failed to load documents");
       } finally {
         setIsDocumentsLoaded(true);
       }
     };
-    fetchDocs();
+    fetchInit();
     loadRecentQuizzes();
-  }, [loadRecentQuizzes]);
+  }, [loadRecentQuizzes, mapServerQuestion]);
 
   const filteredDocs = useMemo(
     () =>
@@ -255,12 +349,15 @@ export const QuizPage = () => {
   );
 
   const runGenerationSteps = async (config) => {
-    if (!config.documentIds || config.documentIds.length === 0) {
-      toast.error("Please select at least one document.");
+    const hasDocs = config.documentIds && config.documentIds.length > 0;
+    const hasTopicOrSub = Boolean(config.topic?.trim() || config.subject?.trim() || config.noteId);
+    if (!hasDocs && !hasTopicOrSub) {
+      toast.error("Select at least one document, saved note, subject, or topic.");
       return;
     }
 
     setIsGenerating(true);
+    setServerGrading(null);
     setProcessingSteps((prev) => prev.map((s) => ({ ...s, done: false })));
     let timer = null;
 
@@ -277,103 +374,33 @@ export const QuizPage = () => {
         });
       }, 1500);
 
-      const res = await quizService.generate(config.documentIds, {
+      const res = await quizService.generate(config.documentIds || [], {
         difficulty: config.difficulty,
         num_questions: config.questionCount,
         topic: config.topic,
         subject: config.subject,
+        note_id: config.noteId || undefined,
+        questionTypes: config.questionTypes || ["mcq"],
+        exam_mode: Boolean(config.examMode),
+        exam_duration: config.examDuration,
         title: config.topic || config.subject || "Practice Quiz",
+        idempotency_key: `quiz-${Date.now()}-${generateId()}`,
       });
 
       clearInterval(timer);
       timer = null;
       setProcessingSteps((prev) => prev.map((s) => ({ ...s, done: true })));
 
-      const quizId =
-        res?.data?.quiz_id || res?.quiz_id || res?.data?.id || res?.id || null;
+      const quizId = res?.data?.quiz_id || res?.quiz_id || res?.data?.id || res?.id || null;
       setCurrentQuizId(quizId);
+      if (quizId) localStorage.setItem("edumind_active_quiz_id", quizId);
 
-      let rawQs = res?.data?.questions || res?.data?.quiz || res?.data || [];
-      if (typeof rawQs === "string") {
-        try {
-          rawQs = JSON.parse(
-            rawQs.replace(/```(?:json)?\s*([\s\S]*?)\s*```/g, "$1"),
-          );
-          if (rawQs.quiz) rawQs = rawQs.quiz;
-          if (rawQs.questions) rawQs = rawQs.questions;
-        } catch {
-          // handled below
-        }
-      }
-
-      if (!Array.isArray(rawQs) && typeof rawQs === "object" && rawQs !== null) {
-        rawQs = rawQs.questions || rawQs.quiz || Object.values(rawQs);
-      }
-
-      if (!Array.isArray(rawQs)) {
-        throw new Error("Invalid response format from server");
-      }
-
-      const generatedQs = rawQs.map((q, idx) => {
-        let opts = ["Option A", "Option B", "Option C", "Option D"];
-        if (Array.isArray(q.options) && q.options.length > 0) {
-          opts = q.options.map((o) => String(o));
-        } else if (q.options && typeof q.options === "object") {
-          opts = Object.values(q.options).map((o) => String(o));
-        }
-
-        while (opts.length < 4) {
-          opts.push(
-            `Option ${QUESTION_LETTERS[opts.length] || opts.length + 1}`,
-          );
-        }
-
-        let correctIdx = 0;
-        if (typeof q.correctAnswer === "number") {
-          correctIdx = q.correctAnswer;
-        } else if (typeof q.correct === "number") {
-          correctIdx = q.correct;
-        } else if (q.answer !== undefined && q.answer !== null) {
-          const ansStr = String(q.answer).trim();
-          if (/^[0-3]$/.test(ansStr)) {
-            correctIdx = parseInt(ansStr, 10);
-          } else if (["A", "B", "C", "D"].includes(ansStr.toUpperCase())) {
-            correctIdx = ["A", "B", "C", "D"].indexOf(ansStr.toUpperCase());
-          } else {
-            const foundIdx = opts.findIndex(
-              (o) => o.toLowerCase().trim() === ansStr.toLowerCase(),
-            );
-            if (foundIdx !== -1) {
-              correctIdx = foundIdx;
-            } else {
-              const partialIdx = opts.findIndex(
-                (o) =>
-                  o.toLowerCase().includes(ansStr.toLowerCase()) ||
-                  ansStr.toLowerCase().includes(o.toLowerCase()),
-              );
-              if (partialIdx !== -1) correctIdx = partialIdx;
-            }
-          }
-        }
-
-        return {
-          id: q.id || generateId(),
-          type: q.type || "mcq",
-          question: q.question || `Question ${idx + 1}`,
-          options: opts.slice(0, 4),
-          correctAnswer: Math.min(Math.max(0, correctIdx), 3),
-          explanation:
-            q.explanation || "Detailed explanation for the correct answer.",
-          sourceDoc: "Study Document",
-          topic: q.topic || config.topic || "General",
-          difficulty: config.difficulty || "medium",
-        };
-      });
-
-      if (generatedQs.length === 0) {
+      const rawQs = res?.data?.questions || res?.data?.quiz || res?.data || [];
+      if (!Array.isArray(rawQs) || rawQs.length === 0) {
         throw new Error("No questions could be generated");
       }
 
+      const generatedQs = rawQs.map((q, idx) => mapServerQuestion(q, idx, config.topic || config.subject || "General"));
       setQuestions(generatedQs);
       setAnswers({});
       setFlagged(new Set());
@@ -381,8 +408,8 @@ export const QuizPage = () => {
       setCurrentQ(0);
       setExamMode(Boolean(config.examMode));
 
-      if (config.examMode && config.examDuration) {
-        const secs = config.examDuration * 60;
+      if (config.examMode && (res?.data?.remaining_seconds || config.examDuration)) {
+        const secs = res?.data?.remaining_seconds || config.examDuration * 60;
         setTimeLeft(secs);
         setTotalTime(secs);
       } else {
@@ -397,7 +424,7 @@ export const QuizPage = () => {
         speak("Your quiz is ready. Good luck!");
       }
     } catch (err) {
-      toast.error(err?.message || "Failed to generate quiz. Please try again.");
+      toast.error(err?.response?.data?.detail || err?.message || "Failed to generate quiz. Please try again.");
     } finally {
       if (timer) clearInterval(timer);
       setIsGenerating(false);
@@ -517,82 +544,108 @@ export const QuizPage = () => {
     });
   };
 
+  const availableSubjects = useMemo(() => {
+    const merged = Array.from(new Set([...userSubjects, ...SUBJECTS]));
+    return merged;
+  }, [userSubjects]);
+
+  useEffect(() => {
+    if (location.state?.topic) {
+      setValue("topic", location.state.topic);
+    }
+    if (location.state?.documentId) {
+      setValue("documentIds", [location.state.documentId]);
+    }
+  }, [location.state, setValue]);
+
   const setAnswer = (qid, value) => {
-    setAnswers((prev) => ({ ...prev, [qid]: value }));
+    setAnswers((prev) => {
+      const next = { ...prev, [qid]: value };
+      if (currentQuizId) {
+        quizService.saveDraft(currentQuizId, next).catch(() => {});
+      }
+      return next;
+    });
   };
 
   const calculateResults = () => {
+    if (serverGrading && Array.isArray(serverGrading.question_results)) {
+      const correct = Number(serverGrading.correct_count || 0);
+      const scorePct = Math.round(Number(serverGrading.percentage ?? serverGrading.score ?? 0));
+      const skipped = questions.length - answeredCount;
+      return {
+        correct,
+        scorePct,
+        skipped,
+        weakTopics: serverGrading.weak_topics || [],
+        strongTopics: serverGrading.strong_topics || [],
+      };
+    }
+
     let correct = 0;
     const topicStats = {};
-
     questions.forEach((q) => {
       if (!topicStats[q.topic]) topicStats[q.topic] = { correct: 0, total: 0 };
       topicStats[q.topic].total += 1;
-
       const userAns = answers[q.id];
       let isCorrect = false;
-
-      if (q.type === "mcq") {
-        isCorrect = userAns === q.correctAnswer;
-      } else if (q.type === "true-false") {
+      if (q.type === "mcq" || q.type === "true-false") {
         isCorrect = userAns === q.correctAnswer;
       } else if (q.type === "fill-blanks") {
         const arr = Array.isArray(userAns) ? userAns : [];
-        const correctArr = q.correctAnswer;
-        isCorrect = correctArr.every(
-          (c, i) => arr[i]?.toLowerCase().trim() === c.toLowerCase(),
-        );
-      } else if (q.type === "short-answer") {
-        const ua = String(userAns ?? "")
-          .toLowerCase()
-          .trim();
-        isCorrect = ua.length > 30;
+        const correctArr = Array.isArray(q.correctAnswer) ? q.correctAnswer : [String(q.correctAnswer || "")];
+        isCorrect = correctArr.every((c, i) => arr[i]?.toLowerCase().trim() === c.toLowerCase().trim());
       }
-
       if (isCorrect) {
         correct += 1;
         topicStats[q.topic].correct += 1;
       }
     });
-
-    const scorePct =
-      questions.length === 0
-        ? 0
-        : Math.round((correct / questions.length) * 100);
+    const scorePct = questions.length === 0 ? 0 : Math.round((correct / questions.length) * 100);
     const skipped = questions.length - answeredCount;
-
     const weakTopics = [];
     const strongTopics = [];
-
     Object.entries(topicStats).forEach(([topic, stats]) => {
       const pct = Math.round((stats.correct / stats.total) * 100);
       if (pct < 60) weakTopics.push({ topic, score: pct });
       else strongTopics.push({ topic, score: pct });
     });
-
     return { correct, scorePct, skipped, weakTopics, strongTopics };
   };
 
   const handleFinishQuiz = async () => {
-    const { scorePct } = calculateResults();
+    if (isSubmittingQuiz) return;
+    setIsSubmittingQuiz(true);
     const timeTakenSec = examMode
       ? Math.max(0, totalTime - timeLeft)
       : Math.round(answeredCount * 45);
-    setState("results");
 
     if (currentQuizId) {
       try {
-        await quizService.submitAttempt(currentQuizId, {
+        const res = await quizService.submitAttempt(currentQuizId, {
           answers,
-          score: scorePct,
-          percentage: scorePct,
-          duration: Math.round(timeTakenSec / 60),
+          duration: timeTakenSec,
+          idempotency_key: `attempt-${currentQuizId}-${Date.now()}`,
         });
+        const graded = res?.data || res;
+        if (graded) {
+          setServerGrading(graded);
+          if (Array.isArray(graded.questions) && graded.questions.length > 0) {
+            setQuestions(graded.questions.map((item, idx) => mapServerQuestion(item, idx, graded.topic || "General")));
+          }
+        }
+        localStorage.removeItem("edumind_active_quiz_id");
         loadRecentQuizzes();
-      } catch {
-        // non-blocking attempt persistence
+        invalidateScope?.("quizzes");
+        invalidateScope?.("analytics");
+      } catch (err) {
+        toast.error(err?.response?.data?.detail || "Failed to grade quiz on server.");
+        setIsSubmittingQuiz(false);
+        return;
       }
     }
+    setIsSubmittingQuiz(false);
+    setState("results");
   };
   handleFinishQuizRef.current = handleFinishQuiz;
 
@@ -764,7 +817,7 @@ export const QuizPage = () => {
                   render={({ field }) => (
                     <select {...field} id="subject" className="input-base">
                       <option value="">Select a subject...</option>
-                      {SUBJECTS.map((s) => (
+                      {availableSubjects.map((s) => (
                         <option key={s} value={s}>
                           {s}
                         </option>
@@ -779,6 +832,22 @@ export const QuizPage = () => {
                   </p>
                 )}
               </div>
+
+              {savedNotes.length > 0 && (
+                <div>
+                  <label className="label-base mb-1.5" htmlFor="noteId">
+                    Or From Saved Note <span className="text-slate-400 font-normal text-xs">(Optional)</span>
+                  </label>
+                  <select id="noteId" {...register("noteId")} className="input-base">
+                    <option value="">None (use selected documents or topic)</option>
+                    {savedNotes.map((n) => (
+                      <option key={n.id || n._id} value={n.id || n._id}>
+                        {n.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="label-base mb-1.5" htmlFor="topic">
@@ -1053,23 +1122,11 @@ export const QuizPage = () => {
                     type="button"
                     onClick={() => {
                       if (rq.questions && rq.questions.length > 0) {
-                        const normalizedQs = rq.questions.map((q, idx) => ({
-                          id: q.id || generateId(),
-                          type: q.type || "mcq",
-                          question: q.question || `Question ${idx + 1}`,
-                          options: Array.isArray(q.options) ? q.options : [],
-                          correctAnswer:
-                            typeof q.correctAnswer === "number"
-                              ? q.correctAnswer
-                              : typeof q.correct === "number"
-                                ? q.correct
-                                : 0,
-                          explanation: q.explanation || "",
-                          topic: q.topic || rq.subject || "General",
-                        }));
+                        const normalizedQs = rq.questions.map((q, idx) => mapServerQuestion(q, idx, rq.subject || "General"));
                         setCurrentQuizId(rq.id);
                         setQuestions(normalizedQs);
                         setAnswers({});
+                        setServerGrading(null);
                         setCurrentQ(0);
                         setState("quiz");
                       } else {
@@ -1548,6 +1605,16 @@ export const QuizPage = () => {
   );
 
   const getQuestionResult = (q) => {
+    const serverItem = serverGrading?.question_results?.find((r) => String(r.id) === String(q.id));
+    if (serverItem) {
+      return {
+        correct: Boolean(serverItem.is_correct),
+        userAnswerText: serverItem.user_answer || "No answer",
+        correctAnswerText: serverItem.correct_answer || String(q.correctAnswer ?? ""),
+        feedback: serverItem.feedback || "",
+      };
+    }
+
     const ua = answers[q.id];
     if (q.type === "mcq") {
       const uaIdx = typeof ua === "number" ? ua : -1;
@@ -1575,9 +1642,9 @@ export const QuizPage = () => {
     }
     if (q.type === "fill-blanks") {
       const uaArr = Array.isArray(ua) ? ua : [];
-      const caArr = q.correctAnswer;
+      const caArr = Array.isArray(q.correctAnswer) ? q.correctAnswer : [String(q.correctAnswer ?? "")];
       const correct = caArr.every(
-        (c, i) => uaArr[i]?.toLowerCase().trim() === c.toLowerCase(),
+        (c, i) => uaArr[i]?.toLowerCase().trim() === c.toLowerCase().trim(),
       );
       return {
         correct,
@@ -1587,9 +1654,9 @@ export const QuizPage = () => {
     }
     const uaStr = String(ua ?? "");
     return {
-      correct: uaStr.length > 30,
+      correct: false,
       userAnswerText: uaStr || "No answer",
-      correctAnswerText: String(q.correctAnswer),
+      correctAnswerText: String(q.correctAnswer ?? ""),
     };
   };
 
@@ -2272,12 +2339,57 @@ export const QuizPage = () => {
                 variant="outline"
                 size="lg"
                 onClick={() => {
+                  localStorage.removeItem("edumind_active_quiz_id");
+                  setServerGrading(null);
                   setState("config");
                   reset();
                 }}
                 leftIcon={<Sparkles className="h-4 w-4" />}
               >
                 Generate New Quiz
+              </Button>
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={() =>
+                  navigate(ROUTES.chat, {
+                    state: {
+                      initialMessage: `Please explain the concepts from my quiz where I scored poorly: ${weakTopics.map((w) => w.topic).join(", ") || watch("topic") || watchedSubject || "my mistakes"}`,
+                    },
+                  })
+                }
+                leftIcon={<Brain className="h-4 w-4" />}
+              >
+                Ask AI Chat
+              </Button>
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={() =>
+                  navigate(ROUTES.flashcards, {
+                    state: {
+                      topic: weakTopics[0]?.topic || watch("topic") || watchedSubject,
+                      documentId: watch("documentIds")?.[0],
+                    },
+                  })
+                }
+                leftIcon={<Sparkles className="h-4 w-4" />}
+              >
+                Make Flashcards
+              </Button>
+              <Button
+                variant="secondary"
+                size="lg"
+                onClick={() =>
+                  navigate(ROUTES.planner, {
+                    state: {
+                      revisionTitle: `Revise weak quiz topics: ${weakTopics.map((w) => w.topic).join(", ") || watchedSubject || "Quiz Review"}`,
+                    },
+                  })
+                }
+                leftIcon={<Clock className="h-4 w-4" />}
+              >
+                Schedule Revision
               </Button>
               <Button
                 variant="secondary"

@@ -5,6 +5,7 @@ import { MainLayout } from "@/components/layout/MainLayout";
 import { ProtectedRoute, GuestRoute } from "@/components/router/ProtectedRoute";
 import { PageLoader } from "@/components/ui/Spinner";
 import { useTheme } from "@/contexts/ThemeContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { TOAST_DURATION } from "@/constants";
 
@@ -74,6 +75,11 @@ const VerifyEmailPage = lazy(() =>
     default: m.VerifyEmailPage,
   })),
 );
+const SharedChatPage = lazy(() =>
+  import("@/pages/SharedChatPage").then((m) => ({
+    default: m.SharedChatPage,
+  })),
+);
 const SessionExpiredPage = lazy(() =>
   import("@/pages/SessionExpiredPage").then((m) => ({
     default: m.SessionExpiredPage,
@@ -88,6 +94,8 @@ const withSuspense = (Component) => (
 
 export const AppRouter = () => {
   const { theme } = useTheme();
+  const { user } = useAuth();
+  const activeUserId = user?.id || user?._id || "anon";
 
   return (
     <>
@@ -123,6 +131,11 @@ export const AppRouter = () => {
           />
 
           <Route
+            path="/shared/:shareId"
+            element={withSuspense(SharedChatPage)}
+          />
+
+          <Route
             path="/session-expired"
             element={withSuspense(SessionExpiredPage)}
           />
@@ -130,7 +143,7 @@ export const AppRouter = () => {
           <Route
             element={
               <ProtectedRoute>
-                <MainLayout />
+                <MainLayout key={activeUserId} />
               </ProtectedRoute>
             }
           >

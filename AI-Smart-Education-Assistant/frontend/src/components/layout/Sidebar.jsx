@@ -48,7 +48,7 @@ const navItems = [
 ];
 
 export const Sidebar = ({ isOpen, onClose }) => {
-  const { sidebarCollapsed, toggleSidebar } = useApp();
+  const { sidebarCollapsed, toggleSidebar, invalidationVersion } = useApp();
   const { logout, user } = useAuth();
   const isMobile = useIsMobile();
   const [xpStats, setXpStats] = useState({ xp: 0, level: 1 });
@@ -65,7 +65,7 @@ export const Sidebar = ({ isOpen, onClose }) => {
       })
       .catch(() => {});
     return () => { active = false; };
-  }, []);
+  }, [invalidationVersion]);
 
   const handleLogout = async () => {
     await logout();

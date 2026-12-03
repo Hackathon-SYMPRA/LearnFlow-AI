@@ -30,6 +30,8 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/contexts/AuthContext";
+import { useApp } from "@/contexts/AppContext";
 import {
   ROUTES,
   MAX_FILE_SIZE,
@@ -72,6 +74,7 @@ const normalizeDocType = (rawType = "", name = "") => {
     lower.includes("png") ||
     lower.includes("jpg") ||
     lower.includes("jpeg") ||
+    lower.includes("gif") ||
     lower.includes("webp") ||
     lower.includes("image")
   ) {
@@ -166,9 +169,16 @@ const item = {
 
 export const UploadPage = () => {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const { invalidateScope } = useApp();
   const isOnline = useOnlineStatus();
   const [subjects, setSubjects] = useState([]);
-  const [defaultSubject, setDefaultSubject] = useState("");
+  const [defaultSubject, setDefaultSubject] = useState(user?.default_subject || "");
+  useEffect(() => {
+    if (user?.default_subject) {
+      setDefaultSubject((prev) => prev || user.default_subject);
+    }
+  }, [user?.default_subject]);
   const [documents, setDocuments] = useState([]);
   const [docToDelete, setDocToDelete] = useState(null);
   const [docToRename, setDocToRename] = useState(null);
@@ -234,6 +244,26 @@ export const UploadPage = () => {
     };
   }, []);
 
+  useEffect(() => {
+    if (user?.default_subject && !defaultSubject) {
+      setDefaultSubject(user.default_subject);
+    }
+  }, [user?.default_subject, defaultSubject]);
+
+  useEffect(() => {
+    const hasPending = documents.some((d) => d.status === "processing");
+    if (!hasPending) return undefined;
+    const poll = setInterval(() => {
+      documentService.list().then((res) => {
+        const raw = unwrap(res);
+        if (Array.isArray(raw)) {
+          setDocuments(raw.map((d) => mapDocument(d, subjectNameMap)));
+        }
+      }).catch(() => {});
+    }, 3000);
+    return () => clearInterval(poll);
+  }, [documents, subjectNameMap]);
+
   const confirmDeleteDoc = async () => {
     if (!docToDelete) return;
     const targetId = docToDelete.id || docToDelete._id;
@@ -241,6 +271,7 @@ export const UploadPage = () => {
       await documentService.remove(targetId);
       setDocuments((prev) => prev.filter((d) => (d.id || d._id) !== targetId));
       setDocToDelete(null);
+      invalidateScope("documents");
       toast.success("Document deleted successfully");
     } catch {
       toast.error("Failed to delete document");
@@ -320,13 +351,16 @@ export const UploadPage = () => {
       (sum, d) => sum + (Number(d.size) || 0),
       0,
     );
+    const activeJobs = jobs.filter(
+      (j) => j.status === "uploading" || j.status === "processing" || j.status === "queued",
+    ).length;
+    const processingDocs = documents.filter((d) => d.status === "processing").length;
+    const completedDocs = documents.filter((d) => d.status === "ready").length;
     return {
       totalFiles: documents.length,
       sizeUsed: totalBytes,
-      processing: jobs.filter(
-        (j) => j.status === "uploading" || j.status === "processing",
-      ).length,
-      completed: documents.length,
+      processing: activeJobs + processingDocs,
+      completed: completedDocs,
     };
   }, [documents, jobs]);
 
@@ -405,6 +439,16 @@ export const UploadPage = () => {
       const invalidJobs = [];
 
       Array.from(files).forEach((file) => {
+        const alreadyQueued = jobs.some(
+          (existing) =>
+            existing.fileName === file.name &&
+            existing.size === file.size &&
+            ["queued", "uploading", "processing"].includes(existing.status),
+        );
+        if (alreadyQueued) {
+          toast.info(`"${file.name}" is already queued.`);
+          return;
+        }
         const j = validateFile(file, documents);
         if (j) {
           if (j.status === "invalid") invalidJobs.push(j);
@@ -420,7 +464,7 @@ export const UploadPage = () => {
         );
       }
     },
-    [validateFile, documents],
+    [validateFile, documents, jobs],
   );
 
   const startJob = useCallback(
@@ -449,8 +493,16 @@ export const UploadPage = () => {
           delete abortControllersRef.current[job.id];
           const d = unwrap(res);
           const newDoc = mapDocument(d, subjectNameMap);
-          setDocuments((docs) => [newDoc, ...docs]);
-          toast.success(`${job.fileName} uploaded successfully`);
+          setDocuments((docs) => {
+            const exists = docs.some((x) => (x.id || x._id) === newDoc.id);
+            return exists ? docs.map((x) => ((x.id || x._id) === newDoc.id ? newDoc : x)) : [newDoc, ...docs];
+          });
+          invalidateScope("documents");
+          if (d?.duplicate) {
+            toast.info(`${job.fileName} matched an existing upload (deduplicated).`);
+          } else {
+            toast.success(`${job.fileName} uploaded successfully`);
+          }
           setJobs((pj) =>
             pj.map((j) =>
               j.id === job.id ? { ...j, status: "done", progress: 100 } : j,
@@ -481,7 +533,7 @@ export const UploadPage = () => {
           );
         });
     },
-    [subjectNameMap],
+    [subjectNameMap, invalidateScope],
   );
 
   useEffect(() => {
@@ -591,7 +643,10 @@ export const UploadPage = () => {
       (a, b) =>
         new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime(),
     );
-    if (!search.trim()) return base.slice(0, 10);
+    if (!search.trim()) {
+      const completedOnly = base.filter((d) => d.status === "ready");
+      return (completedOnly.length > 0 ? completedOnly : base).slice(0, 10);
+    }
     const q = search.trim().toLowerCase();
     return base.filter((d) => d.name.toLowerCase().includes(q)).slice(0, 10);
   }, [documents, search]);

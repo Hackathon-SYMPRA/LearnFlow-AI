@@ -24,7 +24,7 @@ export const MainLayout = () => {
   }, []);
 
   return (
-    <div className="flex min-h-screen font-sans text-slate-900 dark:text-slate-100 relative selection:bg-electric-500/30">
+    <div className="flex min-h-screen overflow-x-hidden font-sans text-slate-900 dark:text-slate-100 relative selection:bg-electric-500/30">
       <DashboardBackground />
       <FloatingAICompanion />
       
@@ -38,10 +38,10 @@ export const MainLayout = () => {
         onClose={() => setMobileSidebarOpen(false)}
       />
 
-      <div className="flex min-h-screen flex-1 flex-col z-10">
+      <div className="flex min-h-screen min-w-0 flex-1 flex-col z-10">
         <Header onToggleSidebar={() => setMobileSidebarOpen(true)} />
 
-        <main className="flex-1" id="main-content" role="main" tabIndex={-1}>
+        <main className="flex-1 min-w-0" id="main-content" role="main" tabIndex={-1}>
           <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
             <motion.div
               initial={{ opacity: 0, y: 15 }}

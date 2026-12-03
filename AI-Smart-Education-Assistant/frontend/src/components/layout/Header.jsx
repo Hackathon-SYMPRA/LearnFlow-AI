@@ -135,20 +135,20 @@ export const Header = ({ onToggleSidebar }) => {
       className="sticky top-0 z-30 h-16 border-b border-white/20 bg-white/60 backdrop-blur-xl dark:border-white/10 dark:bg-surface-glass/80"
       role="banner"
     >
-      <div className="flex h-full items-center gap-4 px-4 sm:px-6">
+      <div className="flex h-full items-center gap-2 sm:gap-4 px-3 sm:px-6 min-w-0">
         {isMobile && (
           <button
             type="button"
             onClick={onToggleSidebar}
-            className="btn-ghost h-10 w-10"
+            className="btn-ghost h-9 w-9 sm:h-10 sm:w-10 shrink-0"
             aria-label="Open sidebar menu"
           >
             <Menu className="h-5 w-5" />
           </button>
         )}
 
-        <div className="flex items-center gap-2 lg:hidden">
-          <CompactLogo size="32px" showWordmark={true} />
+        <div className="flex items-center gap-1.5 lg:hidden min-w-0 shrink">
+          <CompactLogo size="28px" showWordmark={true} />
         </div>
 
 
@@ -199,28 +199,45 @@ export const Header = ({ onToggleSidebar }) => {
             </span>
 
             <span
-              className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-secondary-200 bg-secondary-50 px-2.5 py-1 text-xs font-medium text-secondary-700 dark:border-secondary-900 dark:bg-secondary-950/40 dark:text-secondary-400"
-              title={`AI Ready (${aiStatus.activeModels} models active)`}
+              className={cn(
+                "hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
+                aiStatus.isReady && internetStatus.isOnline
+                  ? "border-secondary-200 bg-secondary-50 text-secondary-700 dark:border-secondary-900 dark:bg-secondary-950/40 dark:text-secondary-400"
+                  : "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-400",
+              )}
+              title={
+                aiStatus.isReady && internetStatus.isOnline
+                  ? `AI Ready (${aiStatus.activeModels} providers active)`
+                  : "AI Provider Offline or Degraded"
+              }
             >
               <span className="relative flex h-2 w-2">
+                {aiStatus.isReady && internetStatus.isOnline && (
+                  <span
+                    className="absolute inline-flex h-full w-full rounded-full bg-secondary-500 opacity-75 animate-ping"
+                    aria-hidden="true"
+                  />
+                )}
                 <span
-                  className="absolute inline-flex h-full w-full rounded-full bg-secondary-500 opacity-75 animate-ping"
-                  aria-hidden="true"
-                />
-
-                <span
-                  className="relative inline-flex h-2 w-2 rounded-full bg-secondary-600"
+                  className={cn(
+                    "relative inline-flex h-2 w-2 rounded-full",
+                    aiStatus.isReady && internetStatus.isOnline
+                      ? "bg-secondary-600"
+                      : "bg-amber-500",
+                  )}
                   aria-hidden="true"
                 />
               </span>
               <Sparkles className="h-3 w-3" aria-hidden="true" />
-              <span className="hidden xl:inline">AI Ready</span>
+              <span className="hidden xl:inline">
+                {aiStatus.isReady && internetStatus.isOnline ? "AI Ready" : "AI Offline"}
+              </span>
             </span>
 
           <button
             type="button"
             onClick={toggleSound}
-            className="btn-ghost h-10 w-10 text-slate-500 hover:text-electric-500 dark:text-slate-400 dark:hover:text-electric-400 transition-colors"
+            className="hidden sm:inline-flex btn-ghost h-10 w-10 text-slate-500 hover:text-electric-500 dark:text-slate-400 dark:hover:text-electric-400 transition-colors"
             aria-label={soundEnabled ? "Mute sounds" : "Enable sounds"}
           >
             {soundEnabled ? (
@@ -233,7 +250,7 @@ export const Header = ({ onToggleSidebar }) => {
           <button
             type="button"
             onClick={toggleTheme}
-            className="btn-ghost h-10 w-10"
+            className="btn-ghost h-9 w-9 sm:h-10 sm:w-10 shrink-0"
             aria-label={
               theme === "dark" ? "Switch to light mode" : "Switch to dark mode"
             }

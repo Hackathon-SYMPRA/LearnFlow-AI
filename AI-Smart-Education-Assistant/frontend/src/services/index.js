@@ -73,6 +73,12 @@ export const authService = {
   },
 };
 
+export const healthService = {
+  async ai() {
+    return api.get("/health/ai");
+  },
+};
+
 export const documentService = {
   async list() {
     return api.get("/documents");
@@ -121,20 +127,28 @@ export const documentService = {
 };
 
 export const chatService = {
-  async listSessions() {
-    return api.get("/chat/sessions");
+  async listSessions(params = {}) {
+    return api.get("/chat/sessions", { params });
   },
 
-  async createSession(title, documentIds = [], chatType = "General") {
-    return api.post("/chat/sessions", { title, documentIds, chat_type: chatType });
+  async createSession(title, documentIds = [], chatType = "General", language = "English") {
+    return api.post("/chat/sessions", { title, documentIds, chat_type: chatType, language });
   },
 
   async getSession(id) {
     return api.get(`/chat/sessions/${id}`);
   },
 
+  async getSessionMessages(id, skip = 0, limit = 50) {
+    return api.get(`/chat/sessions/${id}/messages`, { params: { skip, limit } });
+  },
+
   async sendMessage(sessionId, message, options = {}) {
     return api.post(`/chat/sessions/${sessionId}/messages`, { message, ...options });
+  },
+
+  async regenerateSession(sessionId, options = {}) {
+    return api.post(`/chat/sessions/${sessionId}/regenerate`, options);
   },
 
   async deleteSession(id) {
@@ -163,6 +177,18 @@ export const chatService = {
     return api.patch(`/chat/sessions/${id}`, { pinned: pinned ?? true });
   },
 
+  async shareSession(id) {
+    return api.post(`/chat/sessions/${id}/share`);
+  },
+
+  async revokeShare(id) {
+    return api.delete(`/chat/sessions/${id}/share`);
+  },
+
+  async getSharedSession(shareId) {
+    return api.get(`/chat/sessions/shared/${shareId}`);
+  },
+
   async exportSession(id) {
     return api.download(`/chat/sessions/${id}/export`);
   },
@@ -185,11 +211,23 @@ export const quizService = {
     return api.get(`/quizzes/${id}`);
   },
 
+  async start(id) {
+    return api.post(`/quizzes/${id}/start`);
+  },
+
+  async saveDraft(id, draft_answers) {
+    return api.patch(`/quizzes/${id}/draft`, { draft_answers });
+  },
+
   async submitAttempt(quizId, attemptPayload) {
-    if (attemptPayload && typeof attemptPayload === "object" && "score" in attemptPayload) {
-      return api.post(`/quizzes/${quizId}/attempts`, attemptPayload);
+    if (attemptPayload && typeof attemptPayload === "object" && "answers" in attemptPayload) {
+      return api.post(`/quizzes/${quizId}/attempts`, {
+        answers: attemptPayload.answers || {},
+        duration: attemptPayload.duration,
+        idempotency_key: attemptPayload.idempotency_key,
+      });
     }
-    return api.post(`/quizzes/${quizId}/attempts`, { answers: attemptPayload || {}, score: 0, percentage: 0 });
+    return api.post(`/quizzes/${quizId}/attempts`, { answers: attemptPayload || {} });
   },
 
   async listAttempts(quizId) {
@@ -198,12 +236,20 @@ export const quizService = {
 };
 
 export const flashcardService = {
-  async list() {
-    return api.get("/flashcards");
+  async list(params = {}) {
+    return api.get("/flashcards", { params });
   },
 
-  async generate(documentIds, options) {
-    return api.post("/flashcards/generate", { documentIds, ...options });
+  async listDecks() {
+    return api.get("/flashcards/decks");
+  },
+
+  async generate(documentIds, options = {}, requestOptions = {}) {
+    return api.post(
+      "/flashcards/generate",
+      { documentIds, ...options },
+      requestOptions,
+    );
   },
 
   async create(card) {
@@ -218,8 +264,36 @@ export const flashcardService = {
     return api.delete(`/flashcards/${id}`);
   },
 
-  async review(id, quality) {
-    return api.post(`/flashcards/${id}/review`, { quality });
+  async review(id, payload = { quality: 4 }) {
+    const body =
+      typeof payload === "number"
+        ? { quality: payload }
+        : typeof payload === "string"
+          ? { rating: payload }
+          : payload;
+    return api.post(`/flashcards/${id}/review`, body);
+  },
+
+  async regenerate(id) {
+    return api.post(`/flashcards/${id}/regenerate`);
+  },
+
+  async renameDeck(oldName, newName) {
+    return api.patch("/flashcards/decks/rename", {
+      old_name: oldName,
+      new_name: newName,
+    });
+  },
+
+  async deleteDeck(deckName) {
+    return api.delete(`/flashcards/decks/${encodeURIComponent(deckName)}`);
+  },
+
+  async exportCsv(deckName = null) {
+    const qs = deckName
+      ? `?format=csv&deck_name=${encodeURIComponent(deckName)}`
+      : "?format=csv";
+    return api.download(`/flashcards/export${qs}`);
   },
 };
 
@@ -229,25 +303,62 @@ export const plannerService = {
   },
 
   async generate(options) {
-    return api.post("/study-plans/generate", options);
+    const tzOffset = new Date().getTimezoneOffset();
+    return api.post("/study-plans/generate", {
+      tz_offset_minutes: tzOffset,
+      ...options,
+    });
   },
 
   async create(plan) {
-    return api.post("/study-plans", plan);
+    const tzOffset = new Date().getTimezoneOffset();
+    return api.post("/study-plans", {
+      tz_offset_minutes: tzOffset,
+      ...plan,
+    });
   },
 
   async update(id, plan) {
-    return api.put(`/study-plans/${id}`, plan);
+    const tzOffset = new Date().getTimezoneOffset();
+    return api.put(`/study-plans/${id}`, {
+      tz_offset_minutes: tzOffset,
+      ...plan,
+    });
   },
 
   async remove(id) {
     return api.delete(`/study-plans/${id}`);
   },
+
+  async syncReminders() {
+    const tzOffset = new Date().getTimezoneOffset();
+    return api.post("/study-plans/reminders/sync", {
+      tz_offset_minutes: tzOffset,
+    });
+  },
 };
 
 export const analyticsService = {
-  async getOverview() {
-    return api.get("/analytics/overview");
+  async getOverview(days = 14) {
+    const tzOffset = new Date().getTimezoneOffset();
+    return api.get("/analytics/overview", {
+      params: { days, tz_offset_minutes: tzOffset },
+    });
+  },
+  async getTimeseries(days = 30) {
+    const tzOffset = new Date().getTimezoneOffset();
+    return api.get("/analytics/timeseries", {
+      params: { days, tz_offset_minutes: tzOffset },
+    });
+  },
+  async logStudySession(durationMinutes, subject, idempotencyKey) {
+    const tzOffset = new Date().getTimezoneOffset();
+    return api.post("/analytics/study-session", {
+      duration_minutes: durationMinutes,
+      subject,
+      idempotency_key: idempotencyKey,
+      tz_offset_minutes: tzOffset,
+    });
   },
 };
 
@@ -322,6 +433,13 @@ export const userService = {
     return api.patch("/users/profile", data);
   },
 
+  async requestEmailChange(newEmail, currentPassword) {
+    return api.post("/users/email-change", {
+      new_email: newEmail,
+      current_password: currentPassword,
+    });
+  },
+
   async changePassword(currentPassword, newPassword, confirmPassword) {
     return api.post("/users/password", {
       current_password: currentPassword,
@@ -330,17 +448,113 @@ export const userService = {
     });
   },
 
-  async deleteAccount() {
-    return api.delete("/users/me");
+  async setupTwoFactor() {
+    return api.post("/users/2fa/setup");
+  },
+
+  async enableTwoFactor(code) {
+    return api.post("/users/2fa/enable", { code });
+  },
+
+  async disableTwoFactor(currentPassword) {
+    return api.post("/users/2fa/disable", { current_password: currentPassword });
+  },
+
+  async listSessions() {
+    return api.get("/users/sessions");
+  },
+
+  async revokeSession(sessionId) {
+    return api.delete(`/users/sessions/${sessionId}`);
+  },
+
+  async exportAllData() {
+    return api.download("/users/me/export");
+  },
+
+  async deleteAccount(currentPassword = null) {
+    return api.delete("/users/me", {
+      data: currentPassword ? { current_password: currentPassword } : undefined,
+    });
+  },
+};
+
+export const noteService = {
+  async list(params = {}) {
+    return api.get("/notes", { params });
+  },
+  async get(id) {
+    return api.get(`/notes/${id}`);
+  },
+  async create(payload) {
+    return api.post("/notes", payload);
+  },
+  async update(id, data) {
+    return api.patch(`/notes/${id}`, data);
+  },
+  async remove(id) {
+    return api.delete(`/notes/${id}`);
+  },
+  async exportFile(id, format = "pdf") {
+    return api.download(`/notes/${id}/export`, { params: { format } });
+  },
+};
+
+export const mindmapService = {
+  async list(params = {}) {
+    return api.get("/mindmaps", { params });
+  },
+  async get(id) {
+    return api.get(`/mindmaps/${id}`);
+  },
+  async create(payload) {
+    return api.post("/mindmaps", payload);
+  },
+  async update(id, data) {
+    return api.patch(`/mindmaps/${id}`, data);
+  },
+  async remove(id) {
+    return api.delete(`/mindmaps/${id}`);
+  },
+  async exportFile(id, format = "svg") {
+    return api.download(`/mindmaps/${id}/export`, { params: { format } });
+  },
+};
+
+export const mockTestService = {
+  async start(payload) {
+    return api.post("/mock-tests", payload);
+  },
+  async list(params = {}) {
+    return api.get("/mock-tests", { params });
+  },
+  async get(id) {
+    return api.get(`/mock-tests/${id}`);
+  },
+  async submitAnswer(id, payload) {
+    return api.post(`/mock-tests/${id}/answer`, payload);
+  },
+  async nextQuestion(id) {
+    return api.post(`/mock-tests/${id}/next-question`);
+  },
+  async finish(id) {
+    return api.post(`/mock-tests/${id}/finish`);
+  },
+  async interrupt(id) {
+    return api.patch(`/mock-tests/${id}/interrupt`);
+  },
+  async remove(id) {
+    return api.delete(`/mock-tests/${id}`);
   },
 };
 
 export const aiService = {
-  async generateMindMap(document_id) {
-    return api.post("/ai/generate/mindmap", { document_id });
+  async generateMindMap(payloadOrDocId) {
+    const body = typeof payloadOrDocId === "object" ? payloadOrDocId : { document_id: payloadOrDocId };
+    return api.post("/ai/generate/mindmap", body);
   },
-  async generateNotes({ document_id, topic, note_type }) {
-    return api.post("/ai/generate/notes", { document_id, topic, note_type });
+  async generateNotes(payload) {
+    return api.post("/ai/generate/notes", payload);
   },
   async generateMockTestQuestion(document_id, language, chat_history) {
     return api.post("/ai/mock-test/question", { document_id, language, chat_history });

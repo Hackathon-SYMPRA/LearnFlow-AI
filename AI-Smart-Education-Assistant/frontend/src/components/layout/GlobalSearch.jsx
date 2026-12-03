@@ -29,9 +29,10 @@ import {
   ChevronRight,
 } from "lucide-react";
 import { useApp } from "@/contexts/AppContext";
+import { useAuth } from "@/contexts/AuthContext";
 import { STORAGE_KEYS, ROUTES } from "@/constants";
 import { cn, debounce, truncateText } from "@/utils/format";
-import { storage } from "@/utils/storage";
+import { getUserStorageKey, storage } from "@/utils/storage";
 import { searchService } from "@/services";
 
 const ICON_MAP = {
@@ -117,6 +118,11 @@ const highlightText = (text, query) => {
 
 export const GlobalSearch = () => {
   const { globalSearchOpen, closeGlobalSearch } = useApp();
+  const { user } = useAuth();
+  const recentSearchKey = getUserStorageKey(
+    STORAGE_KEYS.RECENT_SEARCHES,
+    user?.id || user?._id,
+  );
   const navigate = useNavigate();
   const inputRef = useRef(null);
 
@@ -129,8 +135,8 @@ export const GlobalSearch = () => {
   const [searching, setSearching] = useState(false);
 
   useEffect(() => {
-    setRecentSearches(storage.get(STORAGE_KEYS.RECENT_SEARCHES, []));
-  }, [globalSearchOpen]);
+    setRecentSearches(storage.get(recentSearchKey, []));
+  }, [globalSearchOpen, recentSearchKey]);
 
   useEffect(() => {
     let timer = null;
@@ -224,22 +230,22 @@ export const GlobalSearch = () => {
         (s) => s.toLowerCase() !== term.toLowerCase(),
       );
       const next = [term, ...filtered].slice(0, 5);
-      storage.set(STORAGE_KEYS.RECENT_SEARCHES, next);
+      storage.set(recentSearchKey, next);
       return next;
     });
-  }, []);
+  }, [recentSearchKey]);
 
   const removeRecentSearch = (term) => {
     setRecentSearches((prev) => {
       const next = prev.filter((s) => s !== term);
-      storage.set(STORAGE_KEYS.RECENT_SEARCHES, next);
+      storage.set(recentSearchKey, next);
       return next;
     });
   };
 
   const clearRecentSearches = () => {
     setRecentSearches([]);
-    storage.remove(STORAGE_KEYS.RECENT_SEARCHES);
+    storage.remove(recentSearchKey);
   };
 
   const filteredResults = useMemo(() => {

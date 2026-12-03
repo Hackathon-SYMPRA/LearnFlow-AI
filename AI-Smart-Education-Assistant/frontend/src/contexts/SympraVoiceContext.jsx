@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { aiService } from '@/services';
+import { useApp } from '@/contexts/AppContext';
 
 const SympraVoiceContext = createContext(undefined);
 
@@ -13,6 +14,7 @@ export const useSympraVoice = () => {
 };
 
 export const SympraVoiceProvider = ({ children }) => {
+  const { appSettings } = useApp();
   const [transcript, setTranscript] = useState('');
   const [listening, setListening] = useState(false);
   const [browserSupportsSpeechRecognition, setBrowserSupportsSpeechRecognition] = useState(true);
@@ -120,6 +122,10 @@ export const SympraVoiceProvider = ({ children }) => {
 
   const speak = useCallback((text) => {
     return new Promise((resolve) => {
+      if (appSettings?.ai_voice_responses === false) {
+        resolve();
+        return;
+      }
       isSpeakingRef.current = true;
       if (recognitionRef.current) {
         try {
@@ -133,8 +139,11 @@ export const SympraVoiceProvider = ({ children }) => {
         window.speechSynthesis.cancel();
         const cleanText = cleanMarkdownForSpeech(text);
         const utterance = new SpeechSynthesisUtterance(cleanText);
-        const targetLang = 'en-US';
+        const langMap = { hindi: 'hi-IN', marathi: 'mr-IN', english: 'en-IN' };
+        const targetLang = langMap[String(appSettings?.language || 'English').toLowerCase()] || 'en-IN';
         utterance.lang = targetLang;
+        const speedMap = { slow: 0.8, normal: 1.0, fast: 1.25 };
+        utterance.rate = speedMap[String(appSettings?.voice_speed || 'Normal').toLowerCase()] || 1.0;
 
         const voices = window.speechSynthesis.getVoices();
         if (voices.length > 0) {
@@ -175,7 +184,7 @@ export const SympraVoiceProvider = ({ children }) => {
         resolve();
       }
     });
-  }, []);
+  }, [appSettings?.ai_voice_responses, appSettings?.language, appSettings?.voice_speed]);
 
   const handleIntentExecution = useCallback((intentData) => {
     const { intent } = intentData;
@@ -298,15 +307,20 @@ export const SympraVoiceProvider = ({ children }) => {
 
   // Synchronous activation for strict browser policies
   const activateAssistant = useCallback(() => {
+    if (appSettings?.voice_input === false) {
+      return;
+    }
     setIsAssistantActive(true);
     if (recognitionRef.current && !listening) {
       try {
+        const langMap = { hindi: 'hi-IN', marathi: 'mr-IN', english: 'en-IN' };
+        recognitionRef.current.lang = langMap[String(appSettings?.language || 'English').toLowerCase()] || 'en-IN';
         recognitionRef.current.start();
       } catch (e) {
         console.error("Manual start failed", e);
       }
     }
-  }, [listening]);
+  }, [listening, appSettings?.voice_input, appSettings?.language]);
 
   // Watch for deactivation manually triggered elsewhere
   useEffect(() => {

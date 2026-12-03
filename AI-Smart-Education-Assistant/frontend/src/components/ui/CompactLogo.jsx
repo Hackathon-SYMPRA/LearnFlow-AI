@@ -3,7 +3,7 @@ import React from "react";
 export const CompactLogo = ({ className = "", size = "56px", showWordmark = false }) => {
   return (
     <div
-      className={`group relative inline-flex items-center gap-3 shrink-0 ${className}`}
+      className={`group relative inline-flex items-center gap-2 sm:gap-3 shrink-0 min-w-0 ${className}`}
       style={{
         "--logo-size": size,
         perspective: "400px"
@@ -149,7 +149,7 @@ export const CompactLogo = ({ className = "", size = "56px", showWordmark = fals
       {/* 5. Shimmering Wordmark */}
       {showWordmark && (
         <span 
-          className="font-bold text-xl tracking-wide anim-shimmer-text-v2 bg-clip-text text-transparent"
+          className="font-bold text-base sm:text-xl tracking-wide whitespace-nowrap anim-shimmer-text-v2 bg-clip-text text-transparent"
           style={{
             backgroundImage: "linear-gradient(90deg, #8B5CF6 0%, #22D3EE 25%, #EC4899 50%, #FBBF24 75%, #8B5CF6 100%)"
           }}

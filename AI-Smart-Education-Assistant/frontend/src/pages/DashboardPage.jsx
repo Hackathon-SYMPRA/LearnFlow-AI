@@ -1,98 +1,64 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
-  BrainCircuit,
-  Layers,
-  CalendarCheck,
-  UploadCloud,
-  Mic,
-  Target,
   Clock,
+  Target,
+  Layers,
   Activity,
-  Sparkles,
-  Zap,
-  TrendingUp,
   Terminal,
-  Send,
+  BrainCircuit,
+  UploadCloud,
+  CalendarCheck,
+  TrendingUp,
   Award,
+  Zap,
   Crown,
+  Sparkles,
+  Send,
+  Mic,
+  Loader2,
+  ArrowRight,
+  Flame,
 } from "lucide-react";
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-} from "recharts";
+import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { useAuth } from "@/contexts/AuthContext";
-import { ROUTES } from "@/constants";
+import { useApp } from "@/contexts/AppContext";
+import { analyticsService, chatService, plannerService } from "@/services";
 import { Button } from "@/components/ui/Button";
-import { cn } from "@/utils/format";
-import { analyticsService, plannerService } from "@/services";
 import { VoiceRecorder } from "@/components/chat/VoiceRecorder";
+import { ROUTES } from "@/constants";
+import { cn } from "@/utils/format";
 
 const container = {
   hidden: { opacity: 0 },
-  show: {
-    opacity: 1,
-    transition: { staggerChildren: 0.1 },
-  },
+  show: { opacity: 1, transition: { staggerChildren: 0.08 } },
 };
 
 const item = {
-  hidden: { opacity: 0, y: 20 },
-  show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 300, damping: 24 } },
+  hidden: { opacity: 0, y: 16 },
+  show: { opacity: 1, y: 0, transition: { type: "spring", stiffness: 280, damping: 24 } },
 };
 
-const GlassCard = ({ children, className, tilt = false, glowColor = "electric" }) => {
-  const [rotateX, setRotateX] = useState(0);
-  const [rotateY, setRotateY] = useState(0);
-
-  const handleMouseMove = (e) => {
-    if (!tilt) return;
-    const card = e.currentTarget;
-    const box = card.getBoundingClientRect();
-    const x = e.clientX - box.left;
-    const y = e.clientY - box.top;
-    const centerX = box.width / 2;
-    const centerY = box.height / 2;
-    setRotateX(((y - centerY) / centerY) * -10);
-    setRotateY(((x - centerX) / centerX) * 10);
+const GlassCard = ({ children, className, glowColor = "electric", tilt = false }) => {
+  const glowStyles = {
+    electric: "hover:shadow-[0_0_25px_rgba(139,92,246,0.2)] hover:border-electric-500/40",
+    cyber: "hover:shadow-[0_0_25px_rgba(6,182,212,0.2)] hover:border-cyber-500/40",
+    flame: "hover:shadow-[0_0_25px_rgba(249,115,22,0.2)] hover:border-flame-500/40",
+    success: "hover:shadow-[0_0_25px_rgba(16,185,129,0.2)] hover:border-success-500/40",
   };
-
-  const handleMouseLeave = () => {
-    if (!tilt) return;
-    setRotateX(0);
-    setRotateY(0);
-  };
-
-  const glowClass = {
-    electric: "hover:shadow-[0_0_30px_rgba(139,92,246,0.15)] group-hover:border-electric-500/50",
-    cyber: "hover:shadow-[0_0_30px_rgba(6,182,212,0.15)] group-hover:border-cyber-500/50",
-    flame: "hover:shadow-[0_0_30px_rgba(245,158,11,0.15)] group-hover:border-flame-500/50",
-    success: "hover:shadow-[0_0_30px_rgba(16,185,129,0.15)] group-hover:border-success-500/50",
-  }[glowColor];
 
   return (
     <motion.div
-      style={tilt ? { perspective: 1000 } : {}}
-      className={cn("h-full w-full group", className)}
+      whileHover={tilt ? { y: -4, scale: 1.01 } : {}}
+      transition={{ type: "spring", stiffness: 300, damping: 20 }}
+      className={cn(
+        "relative overflow-hidden rounded-2xl border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-surface/60 backdrop-blur-xl p-6 shadow-md transition-all duration-300",
+        glowStyles[glowColor] || glowStyles.electric,
+        className,
+      )}
     >
-      <motion.div
-        onMouseMove={handleMouseMove}
-        onMouseLeave={handleMouseLeave}
-        animate={tilt ? { rotateX, rotateY } : {}}
-        transition={{ type: "spring", stiffness: 400, damping: 30 }}
-        className={cn(
-          "h-full rounded-2xl bg-white/60 dark:bg-surface-glass backdrop-blur-xl border border-slate-200/50 dark:border-white/10 p-6 transition-all duration-300",
-          glowClass,
-        )}
-      >
-        {children}
-      </motion.div>
+      {children}
     </motion.div>
   );
 };
@@ -103,50 +69,111 @@ const PRIORITY_BADGE = {
   Low: "text-cyber-400 bg-cyber-500/10 border-cyber-500/20",
 };
 
+const ACTIVITY_TABS = [
+  { key: "docs", label: "Docs" },
+  { key: "chats", label: "Chats" },
+  { key: "quizzes", label: "Quizzes" },
+  { key: "cards", label: "Cards" },
+  { key: "tasks", label: "Tasks" },
+];
+
 export const DashboardPage = () => {
   const { user } = useAuth();
+  const { invalidationVersion, invalidateScope } = useApp();
   const navigate = useNavigate();
+
   const [terminalInput, setTerminalInput] = useState("");
+  const [terminalSending, setTerminalSending] = useState(false);
+  const [terminalReply, setTerminalReply] = useState(null);
+  const [terminalError, setTerminalError] = useState(null);
+  const [terminalSessionId, setTerminalSessionId] = useState(null);
   const [voiceOpen, setVoiceOpen] = useState(false);
+
+  const [activityCategory, setActivityCategory] = useState("docs");
+  const [loadError, setLoadError] = useState(null);
+
   const [overview, setOverview] = useState({
     total_study_hours: 0,
     total_quizzes: 0,
     quiz_average: 0,
     total_flashcards: 0,
+    due_flashcards: 0,
+    mastered_flashcards: 0,
     total_documents: 0,
     total_chats: 0,
+    learning_streak: 0,
+    longest_streak: 0,
     xp: 0,
     level: 1,
+    prev_level_xp: 0,
+    next_level_xp: 250,
+    level_progress_pct: 0,
+    daily_series: [],
+    subject_stats: [],
+    last_activity: { type: "chat", title: "Open AI Chat", route: ROUTES.chat },
     subjects: [],
   });
   const [scheduleTasks, setScheduleTasks] = useState([]);
 
-  useEffect(() => {
-    let active = true;
-    analyticsService.getOverview()
-      .then((res) => {
-        if (active && res?.data) {
-          setOverview((prev) => ({ ...prev, ...res.data }));
-        }
-      })
-      .catch(() => {});
-
-    plannerService.list()
-      .then((res) => {
-        if (!active || !Array.isArray(res?.data) || res.data.length === 0) return;
-        const allTasks = res.data[0]?.study_schedule || [];
-        setScheduleTasks(allTasks.filter((t) => t.status !== "completed").slice(0, 4));
-      })
-      .catch(() => {});
-
-    return () => {
-      active = false;
-    };
+  const fetchDashboardData = useCallback(async () => {
+    setLoadError(null);
+    try {
+      const [ovRes, planRes] = await Promise.all([
+        analyticsService.getOverview(14),
+        plannerService.list(),
+      ]);
+      if (ovRes?.data) {
+        setOverview((prev) => ({ ...prev, ...ovRes.data }));
+      }
+      if (Array.isArray(planRes?.data)) {
+        const allTasks = planRes.data.flatMap((p) => p?.study_schedule || []);
+        setScheduleTasks(
+          allTasks
+            .filter((t) => !t?.completed && String(t?.status || "").toLowerCase() !== "completed")
+            .slice(0, 5),
+        );
+      }
+    } catch (err) {
+      setLoadError(err?.message || "Failed to load dashboard overview.");
+    }
   }, []);
 
-  const handleTerminalSubmit = () => {
-    if (!terminalInput.trim()) return;
-    navigate(ROUTES.chat, { state: { initialMessage: terminalInput } });
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData, invalidationVersion]);
+
+  const handleTerminalSubmit = async () => {
+    const prompt = terminalInput.trim();
+    if (!prompt || terminalSending) return;
+    if (prompt.length > 4000) {
+      setTerminalError("Prompt exceeds 4,000 characters.");
+      return;
+    }
+
+    setTerminalSending(true);
+    setTerminalError(null);
+    try {
+      let sid = terminalSessionId;
+      if (!sid) {
+        const sessRes = await chatService.createSession(prompt.slice(0, 40), [], "General");
+        sid = sessRes?.data?.id || sessRes?.data?._id;
+        setTerminalSessionId(sid);
+      }
+      const msgRes = await chatService.sendMessage(sid, prompt);
+      const reply = msgRes?.data?.response || "No response returned.";
+      setTerminalReply(reply);
+      setTerminalInput("");
+      invalidateScope("analytics");
+    } catch (err) {
+      setTerminalError(err?.message || "Failed to reach AI Terminal.");
+    } finally {
+      setTerminalSending(false);
+    }
+  };
+
+  const handleResumeLearning = () => {
+    const targetRoute = overview.last_activity?.route || ROUTES.upload;
+    navigate(targetRoute);
   };
 
   const getGreeting = () => {
@@ -156,17 +183,16 @@ export const DashboardPage = () => {
     return "Good Evening";
   };
 
-  const weeklyProgress = [
-    { day: "Docs", value: overview.total_documents },
-    { day: "Chats", value: overview.total_chats },
-    { day: "Quizzes", value: overview.total_quizzes },
-    { day: "Cards", value: overview.total_flashcards },
-    { day: "Tasks", value: scheduleTasks.length },
-  ];
+  const chartData = (overview.daily_series || []).map((dayItem) => ({
+    day: String(dayItem.date || "").slice(5),
+    value: Number(dayItem[activityCategory] || 0),
+  }));
 
-  const subjectSkills = (overview.subjects || []).slice(0, 4).map((s, idx) => ({
+  const subjectSkills = (overview.subject_stats || []).slice(0, 4).map((s, idx) => ({
     name: s.subject_name,
-    score: Math.min(100, Math.max(20, (s.document_count || 1) * 20)),
+    score: s.has_quiz_data ? s.mastery_score : null,
+    docCount: s.document_count || 0,
+    quizCount: s.quiz_count || 0,
     color: [
       "from-cyber-500 to-cyber-400",
       "from-electric-500 to-electric-400",
@@ -175,30 +201,52 @@ export const DashboardPage = () => {
     ][idx % 4],
   }));
 
-  const xpGoal = overview.level * 250;
-  const xpPct = Math.min(100, Math.round((overview.xp / Math.max(1, xpGoal)) * 100));
+  const nextLevelXp = overview.next_level_xp || overview.level * 250;
+  const prevLevelXp = overview.prev_level_xp ?? (overview.level - 1) * 250;
+  const xpPct = Math.min(
+    100,
+    Math.max(0, Math.round(((overview.xp - prevLevelXp) / Math.max(1, nextLevelXp - prevLevelXp)) * 100)),
+  );
   const rawUserName = user?.name || user?.full_name;
   const firstName =
     typeof rawUserName === "string" ? rawUserName.trim().split(/\s+/)[0] : "";
 
   return (
     <motion.div variants={container} initial="hidden" animate="show" className="space-y-6 pb-20 relative z-10">
+      {loadError && (
+        <div className="flex items-center justify-between rounded-xl border border-danger-300 bg-danger-50 dark:border-danger-900/50 dark:bg-danger-950/30 p-3 text-sm text-danger-700 dark:text-danger-300">
+          <span>{loadError}</span>
+          <Button size="sm" variant="outline" onClick={fetchDashboardData}>
+            Retry
+          </Button>
+        </div>
+      )}
+
       <motion.div variants={item}>
         <div className="relative overflow-hidden rounded-[2rem] bg-gradient-to-r from-electric-600 to-electric-400 dark:from-electric-900 dark:to-electric-600 p-8 sm:p-10 shadow-2xl">
           <div className="absolute top-0 right-0 -mt-20 -mr-20 w-80 h-80 bg-white/20 blur-3xl rounded-full" />
 
           <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-8">
             <div className="max-w-2xl text-white">
-              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight mb-2">
-                {getGreeting()}, {firstName || "Learner"}!
-              </h1>
+              <div className="flex items-center gap-2 mb-2">
+                <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
+                  {getGreeting()}, {firstName || "Learner"}!
+                </h1>
+                {overview.learning_streak > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white/20 px-3 py-1 text-xs font-semibold">
+                    <Flame className="h-3.5 w-3.5 text-amber-300" /> {overview.learning_streak}d Streak
+                  </span>
+                )}
+              </div>
               <p className="text-electric-100 font-medium text-lg mb-6">
-                &ldquo;The beautiful thing about learning is nobody can take it away from you.&rdquo;
+                {overview.last_activity?.title
+                  ? `Continue: ${overview.last_activity.title}`
+                  : '"The beautiful thing about learning is nobody can take it away from you."'}
               </p>
               <Button
                 size="lg"
-                onClick={() => navigate(ROUTES.chat)}
-                className="bg-white text-electric-600 hover:bg-slate-50 font-bold shadow-[0_0_20px_rgba(255,255,255,0.3)] animate-pulse-glow"
+                onClick={handleResumeLearning}
+                className="bg-white text-electric-600 hover:bg-slate-50 font-bold shadow-[0_0_20px_rgba(255,255,255,0.3)]"
                 leftIcon={<Sparkles className="w-5 h-5" />}
               >
                 Resume Learning
@@ -208,7 +256,7 @@ export const DashboardPage = () => {
             <div className="hidden md:flex flex-col gap-4 bg-black/20 backdrop-blur-md border border-white/10 rounded-2xl p-5 min-w-[280px]">
               <div className="flex justify-between items-center text-white/80 text-sm font-medium">
                 <span>Level {overview.level} XP Goal</span>
-                <span className="text-white">{overview.xp} / {xpGoal} XP</span>
+                <span className="text-white">{overview.xp} / {nextLevelXp} XP</span>
               </div>
               <div className="h-2 rounded-full bg-black/40 overflow-hidden">
                 <motion.div
@@ -235,7 +283,7 @@ export const DashboardPage = () => {
             </div>
           </div>
           <div className="flex items-center gap-2 text-xs font-bold text-success-500">
-            <TrendingUp className="w-3 h-3" /> {overview.total_documents} documents uploaded
+            <TrendingUp className="w-3 h-3" /> {overview.total_documents} documents ready
           </div>
         </GlassCard>
 
@@ -265,7 +313,7 @@ export const DashboardPage = () => {
             </div>
           </div>
           <div className="flex items-center gap-2 text-xs font-bold text-electric-500">
-            <Zap className="w-3 h-3" /> {overview.total_chats} AI chat sessions
+            <Zap className="w-3 h-3" /> {overview.due_flashcards || 0} due for revision · {overview.total_chats} chats
           </div>
         </GlassCard>
 
@@ -292,20 +340,38 @@ export const DashboardPage = () => {
         <div className="lg:col-span-2 space-y-6 flex flex-col">
           <motion.div variants={item} className="flex-1">
             <GlassCard glowColor="cyber" className="h-full flex flex-col">
-              <div className="flex items-center gap-3 mb-6">
-                <Terminal className="w-5 h-5 text-cyber-500" />
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">Quick AI Terminal</h3>
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-3">
+                  <Terminal className="w-5 h-5 text-cyber-500" />
+                  <h3 className="text-lg font-bold text-slate-900 dark:text-white">Quick AI Terminal</h3>
+                </div>
+                {terminalSessionId && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => navigate(`/chat/${terminalSessionId}`)}
+                    rightIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                  >
+                    Continue in Chat
+                  </Button>
+                )}
               </div>
-              <div className="flex-1 bg-slate-100 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-white/10 p-4 font-mono text-sm relative group overflow-hidden flex flex-col justify-end min-h-[160px]">
-                <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-cyber-500 to-electric-500 opacity-0 group-hover:opacity-100 transition-opacity" />
-                <div className="space-y-2 mb-4 text-slate-500 dark:text-slate-400">
-                  <p>$ LearnFlow System Initialized...</p>
-                  <p>$ Type a command or ask a question to begin.</p>
+              <div className="flex-1 bg-slate-100 dark:bg-slate-900/50 rounded-xl border border-slate-200 dark:border-white/10 p-4 font-mono text-sm relative group overflow-hidden flex flex-col justify-between min-h-[180px]">
+                <div className="space-y-2 mb-4 text-slate-600 dark:text-slate-300 overflow-y-auto max-h-40">
+                  <p className="text-slate-500 dark:text-slate-400">$ LearnFlow System Initialized...</p>
+                  {terminalError && <p className="text-danger-500">$ Error: {terminalError}</p>}
+                  {terminalReply && (
+                    <div className="rounded-lg bg-white/80 dark:bg-slate-800/80 p-3 text-xs leading-relaxed whitespace-pre-wrap">
+                      {terminalReply}
+                    </div>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 bg-white dark:bg-slate-800 rounded-lg p-2 border border-slate-200 dark:border-slate-700">
                   <span className="text-electric-500 font-bold ml-2">❯</span>
                   <input
                     type="text"
+                    maxLength={4000}
+                    disabled={terminalSending}
                     value={terminalInput}
                     onChange={(e) => setTerminalInput(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleTerminalSubmit()}
@@ -314,11 +380,12 @@ export const DashboardPage = () => {
                   />
                   <button
                     type="button"
+                    disabled={terminalSending || !terminalInput.trim()}
                     onClick={handleTerminalSubmit}
                     aria-label="Send prompt"
-                    className="p-2 bg-electric-500 hover:bg-electric-600 text-white rounded-md transition-colors"
+                    className="p-2 bg-electric-500 hover:bg-electric-600 disabled:opacity-50 text-white rounded-md transition-colors"
                   >
-                    <Send className="w-4 h-4" />
+                    {terminalSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
                   </button>
                   <button
                     type="button"
@@ -372,9 +439,9 @@ export const DashboardPage = () => {
                   No pending tasks scheduled. Add tasks in Study Planner!
                 </p>
               ) : (
-                scheduleTasks.map((task) => (
+                scheduleTasks.map((task, idx) => (
                   <div
-                    key={task.id}
+                    key={task.id || `${task.title}-${idx}`}
                     onClick={() => navigate(ROUTES.planner)}
                     className="flex items-start gap-4 p-3 rounded-xl hover:bg-slate-100 dark:hover:bg-white/5 transition-colors border border-transparent dark:hover:border-white/5 cursor-pointer"
                   >
@@ -382,7 +449,7 @@ export const DashboardPage = () => {
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-bold text-slate-900 dark:text-white truncate">{task.title}</p>
                       <p className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-1">
-                        {task.date} {task.time ? `• ${task.time}` : ""}
+                        {task.date || task.scheduled_at?.slice(0, 10) || "Scheduled"} {task.time || task.start_time ? `• ${task.time || task.start_time}` : ""}
                       </p>
                     </div>
                     <span className={cn("text-[10px] font-bold px-2 py-1 rounded-md border", PRIORITY_BADGE[task.priority] || PRIORITY_BADGE.Medium)}>
@@ -406,15 +473,32 @@ export const DashboardPage = () => {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <motion.div variants={item} className="lg:col-span-2">
           <GlassCard glowColor="electric">
-            <div className="flex justify-between items-center mb-6">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
               <div>
                 <h3 className="text-lg font-bold text-slate-900 dark:text-white">Learning Activity</h3>
-                <p className="text-sm text-slate-500 dark:text-slate-400">Your activity across documents, chats, quizzes, and flashcards</p>
+                <p className="text-sm text-slate-500 dark:text-slate-400">14-day history across categories</p>
+              </div>
+              <div className="flex gap-1.5 rounded-xl bg-slate-100 dark:bg-slate-900/60 p-1">
+                {ACTIVITY_TABS.map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setActivityCategory(tab.key)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-xs font-medium transition-colors",
+                      activityCategory === tab.key
+                        ? "bg-primary-600 text-white"
+                        : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white",
+                    )}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
             </div>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={weeklyProgress} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                <AreaChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                   <defs>
                     <linearGradient id="cyberGlow" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#8B5CF6" stopOpacity={0.5} />
@@ -423,7 +507,7 @@ export const DashboardPage = () => {
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} className="stroke-slate-200 dark:stroke-slate-800" />
                   <XAxis dataKey="day" className="text-xs fill-slate-500 font-mono" tickLine={false} axisLine={false} />
-                  <YAxis className="text-xs fill-slate-500 font-mono" tickLine={false} axisLine={false} />
+                  <YAxis allowDecimals={false} className="text-xs fill-slate-500 font-mono" tickLine={false} axisLine={false} />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: "rgba(15,23,42,0.9)",
@@ -443,9 +527,14 @@ export const DashboardPage = () => {
 
         <motion.div variants={item} className="space-y-6">
           <GlassCard glowColor="flame">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white mb-6 flex items-center gap-2">
-              <Crown className="w-5 h-5 text-flame-500" /> Subject Overview
-            </h3>
+            <div className="flex items-center justify-between mb-6">
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Crown className="w-5 h-5 text-flame-500" /> Subject Overview
+              </h3>
+              <Button size="sm" variant="ghost" onClick={() => navigate(ROUTES.subjects)}>
+                Manage Subjects
+              </Button>
+            </div>
             <div className="space-y-5">
               {subjectSkills.length === 0 ? (
                 <div className="text-center py-6 space-y-3">
@@ -459,12 +548,14 @@ export const DashboardPage = () => {
                   <div key={subject.name}>
                     <div className="flex justify-between text-sm mb-2">
                       <span className="font-semibold text-slate-700 dark:text-slate-200">{subject.name}</span>
-                      <span className="font-mono font-bold text-slate-900 dark:text-white">{subject.score}%</span>
+                      <span className="font-mono font-bold text-slate-900 dark:text-white">
+                        {subject.score !== null ? `${subject.score}%` : `${subject.docCount} docs`}
+                      </span>
                     </div>
                     <div className="h-2 w-full bg-slate-200 dark:bg-white/10 rounded-full overflow-hidden">
                       <motion.div
                         initial={{ width: 0 }}
-                        whileInView={{ width: `${subject.score}%` }}
+                        whileInView={{ width: `${subject.score !== null ? subject.score : 0}%` }}
                         viewport={{ once: true }}
                         transition={{ duration: 1, ease: "easeOut" }}
                         className={cn("h-full rounded-full bg-gradient-to-r", subject.color)}

@@ -46,6 +46,8 @@ import { chatService, documentService } from "@/services";
 import { ROUTES, SUBJECT_COLORS } from "@/constants";
 import { useIsMobile, useDebounce, useCopyToClipboard } from "@/hooks";
 import { useSympraVoice } from "@/contexts/SympraVoiceContext";
+import { useAuth } from "@/contexts/AuthContext";
+import { useApp } from "@/contexts/AppContext";
 import {
   cn,
   formatRelativeTime,
@@ -350,6 +352,30 @@ export const ChatPage = () => {
   const isMobile = useIsMobile();
   const { copy, copied } = useCopyToClipboard();
   const { currentTask, completeTask, speak } = useSympraVoice();
+  const { user } = useAuth();
+  const { appSettings, invalidateScope } = useApp();
+
+  const userInitials = useMemo(() => {
+    const raw = (user?.full_name || user?.username || user?.email || "U").trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+    }
+    return raw.slice(0, 2).toUpperCase() || "U";
+  }, [user]);
+
+  const [chatLanguage, setChatLanguage] = useState(() => appSettings?.language || "English");
+  const [pausedSpeech, setPausedSpeech] = useState(false);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareState, setShareState] = useState({ loading: false, isShared: false, shareUrl: "" });
+  const [visibleMsgLimit, setVisibleMsgLimit] = useState(60);
+
+  useEffect(() => {
+    if (appSettings?.language) {
+      setChatLanguage(appSettings.language);
+    }
+  }, [appSettings?.language]);
 
   const [sessions, setSessions] = useState([]);
   const [currentSession, setCurrentSession] = useState(null);
@@ -360,6 +386,10 @@ export const ChatPage = () => {
   useEffect(() => {
     documentService.list().then(res => setDocuments(res.data || [])).catch(console.error);
   }, []);
+
+  useEffect(() => {
+    setVisibleMsgLimit(60);
+  }, [sessionId]);
 
   useEffect(() => {
     chatService.listSessions().then(res => {
@@ -499,9 +529,10 @@ export const ChatPage = () => {
     if (!q) return sessions;
     return sessions.filter(
       (s) =>
-        s.title.toLowerCase().includes(q) ||
-        s.lastMessage.toLowerCase().includes(q) ||
-        (s.subject ?? "").toLowerCase().includes(q),
+        (s.title ?? "").toLowerCase().includes(q) ||
+        (s.lastMessage ?? "").toLowerCase().includes(q) ||
+        (s.subject ?? "").toLowerCase().includes(q) ||
+        (s.messages ?? []).some((m) => (m?.content ?? "").toLowerCase().includes(q)),
     );
   }, [sessions, debouncedSearch]);
 
@@ -534,9 +565,16 @@ export const ChatPage = () => {
   const currentCitations = useMemo(() => {
     const last = [...messages]
       .reverse()
-      .find((m) => m.role === "assistant" && m.citations);
+      .find((m) => m.role === "assistant" && Array.isArray(m.citations) && m.citations.length > 0);
     return last?.citations ?? [];
   }, [messages]);
+
+  const currentTopics = useMemo(() => {
+    const last = [...messages]
+      .reverse()
+      .find((m) => m.role === "assistant" && Array.isArray(m.topics) && m.topics.length > 0);
+    return last?.topics ?? currentSession?.topics ?? [];
+  }, [messages, currentSession]);
 
   const createNewSession = useCallback(() => {
     if (isStreaming) return;
@@ -704,20 +742,65 @@ export const ChatPage = () => {
     }));
   }, []);
 
-  const handleSpeak = useCallback((text, messageId) => {
-    if (window.speechSynthesis.speaking) {
-      window.speechSynthesis.cancel();
-      if (speakingId === messageId) {
-        setSpeakingId(null);
+  const resolveSpeechLang = useCallback(
+    (text) => {
+      if (/[\u0900-\u097F]/.test(text || "")) {
+        return chatLanguage === "Marathi" ? "mr-IN" : "hi-IN";
+      }
+      if (chatLanguage === "Marathi") return "mr-IN";
+      if (chatLanguage === "Hindi") return "hi-IN";
+      return "en-IN";
+    },
+    [chatLanguage],
+  );
+
+  const handleSpeak = useCallback(
+    (text, messageId) => {
+      if (appSettings?.ai_voice_responses === false) {
+        toast.info("AI voice responses are disabled in Settings");
         return;
       }
+      if (!("speechSynthesis" in window)) {
+        toast.error("Speech synthesis is not supported in this browser");
+        return;
+      }
+      if (window.speechSynthesis.speaking) {
+        window.speechSynthesis.cancel();
+        setPausedSpeech(false);
+        if (speakingId === messageId) {
+          setSpeakingId(null);
+          return;
+        }
+      }
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = resolveSpeechLang(text);
+      const spd = String(appSettings?.voice_speed || "Normal").toLowerCase();
+      utterance.rate = spd === "slow" ? 0.8 : spd === "fast" ? 1.25 : 1.0;
+      utterance.onend = () => {
+        setSpeakingId(null);
+        setPausedSpeech(false);
+      };
+      utterance.onerror = () => {
+        setSpeakingId(null);
+        setPausedSpeech(false);
+      };
+      setSpeakingId(messageId);
+      setPausedSpeech(false);
+      window.speechSynthesis.speak(utterance);
+    },
+    [speakingId, appSettings, resolveSpeechLang],
+  );
+
+  const togglePauseSpeech = useCallback(() => {
+    if (!("speechSynthesis" in window)) return;
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      setPausedSpeech(false);
+    } else if (window.speechSynthesis.speaking) {
+      window.speechSynthesis.pause();
+      setPausedSpeech(true);
     }
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.onend = () => setSpeakingId(null);
-    utterance.onerror = () => setSpeakingId(null);
-    setSpeakingId(messageId);
-    window.speechSynthesis.speak(utterance);
-  }, [speakingId]);
+  }, []);
 
   const handleSend = useCallback(
     async (text, attachments) => {
@@ -809,16 +892,23 @@ export const ChatPage = () => {
       setMessages((prev) => [...prev, userMsg, assistantMsg]);
       setStreamingMsgId(assistantId);
       setIsStreaming(true);
+      setLastFailedPrompt(null);
       setProcStep(0);
 
       let appended = "";
       let stopped = false;
+      const idempotencyKey = `msg-${Date.now()}-${generateId()}`;
 
       try {
         const abortFn = chatService.streamMessage(
           session.id,
           text,
-          { language: "English", images: base64Images, document_ids: docIds },
+          {
+            language: chatLanguage || appSettings?.language || "English",
+            images: base64Images,
+            document_ids: docIds,
+            idempotency_key: idempotencyKey,
+          },
           (chunk) => {
             if (stopped) return;
             setProcStep(3);
@@ -829,10 +919,42 @@ export const ChatPage = () => {
               ),
             );
           },
-          () => {
+          async () => {
             abortStreamRef.current = null;
             setIsStreaming(false);
             setStreamingMsgId(null);
+            try {
+              const latest = await chatService.getSession(session.id);
+              const sData = latest?.data || latest;
+              if (sData && Array.isArray(sData.messages) && sData.messages.length > 0) {
+                const updatedMsgs = sData.messages;
+                setMessages(updatedMsgs);
+                setCurrentSession((prev) =>
+                  prev && prev.id === session.id
+                    ? { ...prev, ...sData, id: session.id, messages: updatedMsgs }
+                    : prev,
+                );
+                setSessions((prevSessions) =>
+                  prevSessions.map((s) =>
+                    s.id === session.id
+                      ? {
+                          ...s,
+                          ...sData,
+                          id: session.id,
+                          messages: updatedMsgs,
+                          lastMessage: updatedMsgs[updatedMsgs.length - 1]?.content || s.lastMessage,
+                          messageCount: updatedMsgs.length,
+                          updatedAt: sData.updated_at || new Date().toISOString(),
+                        }
+                      : s,
+                  ),
+                );
+                invalidateScope?.("chats");
+                return;
+              }
+            } catch {
+              // fallback to local streamed message state below
+            }
             setMessages((prev) => {
               const newMsgs = prev.map((m) =>
                 m.id === assistantId ? { ...m, isStreaming: false } : m,
@@ -857,6 +979,7 @@ export const ChatPage = () => {
           (error) => {
             abortStreamRef.current = null;
             setProcStep(3);
+            setLastFailedPrompt(text);
             toast.error(error?.message || "Failed to stream AI response");
             setMessages((prev) =>
               prev.map((m) =>
@@ -865,8 +988,9 @@ export const ChatPage = () => {
                       ...m,
                       content:
                         m.content ||
-                        "Sorry, I could not generate a response right now. Please try again.",
+                        "Sorry, the request timed out or could not complete. Click Retry below to try again.",
                       isStreaming: false,
+                      failed: true,
                     }
                   : m,
               ),
@@ -880,12 +1004,13 @@ export const ChatPage = () => {
           abortFn?.();
         };
       } catch {
+        setLastFailedPrompt(text);
         setIsStreaming(false);
         setStreamingMsgId(null);
         toast.error("Failed to send message");
       }
     },
-    [currentSession, isStreaming, navigate, selectedDocumentId],
+    [currentSession, isStreaming, navigate, selectedDocumentId, chatLanguage, appSettings, invalidateScope],
   );
 
   const regenerateLast = useCallback(async () => {
@@ -895,10 +1020,83 @@ export const ChatPage = () => {
       .filter(({ m }) => m.role === "user")
       .pop();
     if (!lastUserIdx) return;
-    const userMsg = lastUserIdx.m;
-    setMessages((prev) => prev.slice(0, lastUserIdx.i + 1));
-    handleSend(userMsg.content);
-  }, [currentSession, messages, isStreaming, handleSend]);
+
+    const assistantPlaceholderId = `a-${generateId()}`;
+    setMessages((prev) => [
+      ...prev.slice(0, lastUserIdx.i + 1),
+      {
+        id: assistantPlaceholderId,
+        role: "assistant",
+        content: "",
+        timestamp: new Date().toISOString(),
+        isStreaming: true,
+      },
+    ]);
+    setIsStreaming(true);
+    setStreamingMsgId(assistantPlaceholderId);
+    setProcStep(3);
+    try {
+      const res = await chatService.regenerateSession(currentSession.id, {
+        language: chatLanguage || appSettings?.language || "English",
+        document_ids: selectedDocumentId ? [selectedDocumentId] : undefined,
+      });
+      const payload = res?.data || res;
+      if (Array.isArray(payload?.messages)) {
+        setMessages(payload.messages);
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === currentSession.id
+              ? {
+                  ...s,
+                  messages: payload.messages,
+                  lastMessage: payload.response || s.lastMessage,
+                  messageCount: payload.messages.length,
+                  topics: payload.topics || s.topics,
+                  updatedAt: new Date().toISOString(),
+                }
+              : s,
+          ),
+        );
+      }
+      invalidateScope?.("chats");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "Failed to regenerate response");
+      setMessages(messages);
+    } finally {
+      setIsStreaming(false);
+      setStreamingMsgId(null);
+    }
+  }, [currentSession, messages, isStreaming, chatLanguage, appSettings, selectedDocumentId, invalidateScope]);
+
+  const openShareModal = useCallback(async () => {
+    if (!currentSession) return;
+    setShareModalOpen(true);
+    setShareState({ loading: true, isShared: Boolean(currentSession.is_shared), shareUrl: currentSession.share_id ? `${window.location.origin}/shared/${currentSession.share_id}` : "" });
+    try {
+      const res = await chatService.shareSession(currentSession.id);
+      const data = res?.data || res;
+      const fullUrl = `${window.location.origin}${data.share_url || `/shared/${data.share_id}`}`;
+      setShareState({ loading: false, isShared: true, shareUrl: fullUrl });
+      setCurrentSession((prev) => (prev ? { ...prev, is_shared: true, share_id: data.share_id } : prev));
+    } catch {
+      setShareState((prev) => ({ ...prev, loading: false }));
+      toast.error("Failed to create share link");
+    }
+  }, [currentSession]);
+
+  const handleRevokeShare = useCallback(async () => {
+    if (!currentSession) return;
+    setShareState((prev) => ({ ...prev, loading: true }));
+    try {
+      await chatService.revokeShare(currentSession.id);
+      setShareState({ loading: false, isShared: false, shareUrl: "" });
+      setCurrentSession((prev) => (prev ? { ...prev, is_shared: false, share_id: null } : prev));
+      toast.success("Share link revoked");
+    } catch {
+      setShareState((prev) => ({ ...prev, loading: false }));
+      toast.error("Failed to revoke share link");
+    }
+  }, [currentSession]);
 
   const handleStop = useCallback(() => {
     abortStreamRef.current?.();
@@ -1251,7 +1449,7 @@ export const ChatPage = () => {
   );
 
   return (
-    <div className="h-[calc(100vh-5rem)] -mx-6 -my-6 flex bg-slate-50 dark:bg-slate-950 overflow-hidden">
+    <div className="h-[calc(100vh-5rem)] -mx-4 sm:-mx-6 -my-6 flex bg-slate-50 dark:bg-slate-950 overflow-hidden">
       {!isMobile && sidebarOpen && (
         <motion.aside
           initial={{ width: 0, opacity: 0 }}
@@ -1357,13 +1555,30 @@ export const ChatPage = () => {
                 value={selectedDocumentId}
                 onChange={handleDocumentChange}
                 className="ml-2 max-w-[150px] truncate text-xs border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 rounded-md px-2 py-1 outline-none text-slate-700 dark:text-slate-300 cursor-pointer"
+                aria-label="Select reference document"
               >
                 <option value="">No Document</option>
-                {documents.map((doc) => (
-                  <option key={doc.id || doc._id} value={doc.id || doc._id}>
-                    {doc.original_name || doc.file_name}
-                  </option>
-                ))}
+                {documents
+                  .filter((doc) => {
+                    const st = String(doc.status || "").toLowerCase();
+                    return !st || st === "completed" || st === "ready";
+                  })
+                  .map((doc) => (
+                    <option key={doc.id || doc._id} value={doc.id || doc._id}>
+                      {doc.original_name || doc.file_name}
+                    </option>
+                  ))}
+              </select>
+              <select
+                value={chatLanguage}
+                onChange={(e) => setChatLanguage(e.target.value)}
+                className="ml-1 text-xs border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 rounded-md px-2 py-1 outline-none text-slate-700 dark:text-slate-300 cursor-pointer"
+                aria-label="Response language"
+                title="AI Response & Speech Language"
+              >
+                <option value="English">English</option>
+                <option value="Hindi">Hindi</option>
+                <option value="Marathi">Marathi</option>
               </select>
             </div>
             <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
@@ -1464,7 +1679,18 @@ export const ChatPage = () => {
             </div>
           ) : (
             <div className="max-w-4xl mx-auto px-3 md:px-6 py-6 space-y-4">
-              {messages.map((m, idx) => {
+              {messages.length > visibleMsgLimit && (
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleMsgLimit((n) => n + 50)}
+                    className="rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition"
+                  >
+                    Load earlier messages ({messages.length - visibleMsgLimit} hidden)
+                  </button>
+                </div>
+              )}
+              {messages.slice(-visibleMsgLimit).map((m, idx) => {
                 const isUser = m.role === "user";
                 const isAssistant = m.role === "assistant";
                 const isSystem = m.role === "system";
@@ -1536,7 +1762,7 @@ export const ChatPage = () => {
                           </span>
                         </div>
                         <div className="h-8 w-8 shrink-0 rounded-full bg-gradient-to-br from-secondary-500 to-secondary-600 text-white flex items-center justify-center text-xs font-semibold shadow-sm">
-                          JD
+                          {userInitials}
                         </div>
                       </motion.div>
                     )}
@@ -1630,6 +1856,20 @@ export const ChatPage = () => {
                                 <span className="text-[10px] text-slate-400 dark:text-slate-500">
                                   {formatDateTime(m.timestamp || new Date().toISOString())}
                                 </span>
+                                {!isStreamingMsg && m.content && (
+                                  <span
+                                    className={cn(
+                                      "chip text-[10px]",
+                                      m.grounded
+                                        ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400"
+                                        : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400",
+                                    )}
+                                  >
+                                    {m.grounded
+                                      ? `Grounded in ${(m.citations || []).length} source${(m.citations || []).length === 1 ? "" : "s"}`
+                                      : "General AI Knowledge"}
+                                  </span>
+                                )}
                                 {!isStreamingMsg && (
                                   <div className="flex items-center gap-1 opacity-0 group-hover/message:opacity-100 transition-opacity">
                                     <button
@@ -1666,6 +1906,15 @@ export const ChatPage = () => {
                                         {speakingId === m.id ? "Stop" : "Listen"}
                                       </span>
                                     </button>
+                                    {speakingId === m.id && (
+                                      <button
+                                        type="button"
+                                        onClick={togglePauseSpeech}
+                                        className="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-xs text-primary-600 dark:text-primary-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                      >
+                                        {pausedSpeech ? "Resume" : "Pause"}
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       onClick={regenerateLast}
@@ -1709,13 +1958,9 @@ export const ChatPage = () => {
                                     </button>
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        const url = `${window.location.origin}/chat/${currentSession?.id ?? ""}#${m.id}`;
-                                        copy(url);
-                                        toast.success("Link copied");
-                                      }}
+                                      onClick={openShareModal}
                                       className="inline-flex items-center gap-1 h-7 px-2 rounded-lg text-xs text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                                      title="Share link"
+                                      title="Share conversation"
                                     >
                                       <Share2 className="h-3.5 w-3.5" />
                                       <span className="hidden sm:inline">
@@ -1740,11 +1985,28 @@ export const ChatPage = () => {
 
         <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 md:px-6 py-3">
           <div className="max-w-4xl mx-auto">
+            {lastFailedPrompt && !isStreaming && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                <span>AI response timed out or failed. Your prompt is preserved.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prompt = lastFailedPrompt;
+                    setLastFailedPrompt(null);
+                    handleSend(prompt);
+                  }}
+                  className="shrink-0 rounded-lg bg-rose-600 px-3 py-1 font-medium text-white hover:bg-rose-700 transition"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
             <ChatInput
               onSend={handleSend}
               isStreaming={isStreaming}
               onStop={handleStop}
               sessionId={currentSession?.id}
+              allowVoiceInput={appSettings?.voice_input !== false}
               placeholder={
                 currentSession
                   ? "Ask anything about your study materials..."
@@ -1764,11 +2026,13 @@ export const ChatPage = () => {
         <CitationPanel
           open={rightPanelOpen}
           onClose={() => setRightPanelOpen(false)}
-          citations={
-            [...messages]
-              .reverse()
-              .find((m) => m.role === "assistant" && Array.isArray(m.citations) && m.citations.length > 0)
-              ?.citations || []
+          citations={currentCitations}
+          topics={currentTopics}
+          onTopicClick={(topic) => handleSend(`Explain "${topic}" in detail`)}
+          onOpenDocument={(cit) =>
+            navigate(ROUTES.library, {
+              state: { highlightDocId: cit.document_id, page: cit.page },
+            })
           }
           relatedDocuments={documents.slice(0, 6).map((d) => ({
             id: d.id || d._id,
@@ -1934,6 +2198,84 @@ export const ChatPage = () => {
               </motion.div>
             );
           })()}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {shareModalOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4"
+            onClick={() => setShareModalOpen(false)}
+          >
+            <motion.div
+              initial={{ scale: 0.96, y: 8 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.96, y: 8 }}
+              className="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Share Conversation
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setShareModalOpen(false)}
+                  className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  aria-label="Close share dialog"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
+                Conversations are private by default. Anyone with this link can view a read-only copy until you revoke it.
+              </p>
+              {shareState.loading ? (
+                <p className="text-sm text-slate-500">Updating share link...</p>
+              ) : shareState.isShared && shareState.shareUrl ? (
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      value={shareState.shareUrl}
+                      className="flex-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-800 dark:text-slate-200"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        copy(shareState.shareUrl);
+                        toast.success("Public share link copied");
+                      }}
+                      className="rounded-lg bg-primary-600 px-3 py-2 text-xs font-medium text-white hover:bg-primary-700"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={handleRevokeShare}
+                      className="rounded-lg border border-rose-200 dark:border-rose-900/60 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                    >
+                      Revoke Link
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShareModalOpen(false)}
+                      className="rounded-lg px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">Share link revoked. Conversation is private.</p>
+              )}
+            </motion.div>
+          </motion.div>
+        )}
       </AnimatePresence>
     </div>
   );

@@ -31,6 +31,8 @@ async def connect_to_mongo():
     try:
         await db.client.admin.command("ping")
         logger.info("Connected to MongoDB")
+        from app.db.indexes import ensure_indexes
+        await ensure_indexes(db.client[settings.DATABASE_NAME])
     except Exception as exc:
         logger.warning(f"MongoDB client created but startup ping failed: {exc}")
 
