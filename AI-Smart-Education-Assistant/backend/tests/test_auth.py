@@ -98,9 +98,8 @@ class TestAuthAndSecurity(unittest.TestCase):
             patch("app.repositories.user.get_database", return_value=fake_db),
             patch("app.services.auth.get_database", return_value=fake_db),
             patch("app.api.routers.auth.get_database", return_value=fake_db),
-            patch("app.services.email_service.settings.SMTP_HOST", ""),
         ):
-            # 1. Register triggers verification email & blocks unverified login
+            # 1. Register activates account immediately (no verification email sent) & allows immediate login
             reg = self.client.post(
                 "/api/v1/auth/register",
                 json={
@@ -111,25 +110,18 @@ class TestAuthAndSecurity(unittest.TestCase):
                 },
             )
             self.assertEqual(reg.status_code, 201)
-            self.assertTrue(reg.json()["data"]["verification_required"])
-            outbox = get_dev_outbox()
-            self.assertEqual(len(outbox), 1)
-            m = re.search(r"token=([^\s&]+)", outbox[-1]["body"])
-            self.assertIsNotNone(m)
-            import urllib.parse
-            verify_tok = urllib.parse.unquote(m.group(1))
+            self.assertFalse(reg.json()["data"]["verification_required"])
+            self.assertTrue(reg.json()["data"]["tokens"].get("access_token"))
+            self.assertEqual(len(get_dev_outbox()), 0)
 
+            # 2. Existing unverified users in DB can also sign in directly without email verification
+            fake_cols["users"].docs[0]["is_verified"] = False
             unverified_login = self.client.post(
                 "/api/v1/auth/login",
                 json={"email": "m01user@example.com", "password": "StrongPassword1!", "remember_me": True},
             )
-            self.assertEqual(unverified_login.status_code, 403)
-
-            # 2. Verify email once succeeds; replay returns 400
-            v1 = self.client.post("/api/v1/auth/verify-email", json={"token": verify_tok})
-            self.assertEqual(v1.status_code, 200)
-            v2 = self.client.post("/api/v1/auth/verify-email", json={"token": verify_tok})
-            self.assertEqual(v2.status_code, 400)
+            self.assertEqual(unverified_login.status_code, 200)
+            import urllib.parse
 
             # 3. Login succeeds & sets HttpOnly + CSRF cookies
             login_res = self.client.post(
@@ -198,69 +190,15 @@ class TestAuthAndSecurity(unittest.TestCase):
             code = _totp_at(sec, int(time.time() // 30))
             self.assertTrue(verify_totp_code(sec, code))
 
-            # 8. 6-digit email verification code flow (Register -> Resend -> Bad Code -> Valid Code -> Replay rejected)
-            clear_dev_outbox()
-            with patch("app.services.email_service.settings.SMTP_HOST", ""):
-                reg2 = self.client.post(
-                    "/api/v1/auth/register",
-                    json={
-                        "email": "codeuser@example.com",
-                        "full_name": "Code User",
-                        "password": "StrongPassword1!",
-                        "confirm_password": "StrongPassword1!",
-                    },
-                )
-            self.assertEqual(reg2.status_code, 201)
-            msg2 = [m for m in get_dev_outbox() if m["to"] == "codeuser@example.com"][-1]["body"]
-            cm = re.search(r"verification code is:\s*(\d{6})", msg2)
-            self.assertIsNotNone(cm)
-            vcode = cm.group(1)
-
-            bad_code_res = self.client.post(
-                "/api/v1/auth/verify-email",
-                json={"email": "codeuser@example.com", "code": "000000" if vcode != "000000" else "999999"},
+            # 8. Resend verification endpoint returns non-sending notice when verification is disabled
+            resend_notice = self.client.post(
+                "/api/v1/auth/resend-verification",
+                json={"email": "m01user@example.com"},
             )
-            self.assertEqual(bad_code_res.status_code, 400)
+            self.assertEqual(resend_notice.status_code, 200)
+            self.assertIn("disabled", resend_notice.json()["message"].lower())
 
-            ok_code_res = self.client.post(
-                "/api/v1/auth/verify-email",
-                json={"email": "codeuser@example.com", "code": vcode},
-            )
-            self.assertEqual(ok_code_res.status_code, 200)
-
-            replay_code_res = self.client.post(
-                "/api/v1/auth/verify-email",
-                json={"email": "codeuser@example.com", "code": vcode},
-            )
-            self.assertEqual(replay_code_res.status_code, 400)
-
-            # 9. Failed SMTP transport returns 502 on resend-verification (no silent fake success)
-            with patch("app.api.routers.auth.send_email", AsyncMock(return_value=False)):
-                resend_fail = self.client.post(
-                    "/api/v1/auth/resend-verification",
-                    json={"email": "codeuser2@example.com"},
-                )
-                self.assertEqual(resend_fail.status_code, 200)  # unknown email stays generic
-
-                with patch("app.services.email_service.settings.SMTP_HOST", ""):
-                    reg3 = self.client.post(
-                        "/api/v1/auth/register",
-                        json={
-                            "email": "smtptest@example.com",
-                            "full_name": "SMTP Fail User",
-                            "password": "StrongPassword1!",
-                            "confirm_password": "StrongPassword1!",
-                        },
-                    )
-                self.assertEqual(reg3.status_code, 201)
-                self.assertFalse(reg3.json()["data"]["email_sent"])
-                resend_fail2 = self.client.post(
-                    "/api/v1/auth/resend-verification",
-                    json={"email": "smtptest@example.com"},
-                )
-                self.assertEqual(resend_fail2.status_code, 502)
-
-            # 10. OAuth one-time code exchange (valid -> 200 + tokens + csrf_token, replay -> 401)
+            # 9. OAuth one-time code exchange (valid -> 200 + tokens + csrf_token, replay -> 401)
             from datetime import datetime, timezone
             from app.api.routers.auth import _oauth_states_mem
             from app.core.security import hash_token

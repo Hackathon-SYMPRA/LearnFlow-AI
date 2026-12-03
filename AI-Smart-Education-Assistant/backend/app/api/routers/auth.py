@@ -155,29 +155,15 @@ def _build_verification_email_bodies(full_name: str, verify_code: str, verify_ur
 @router.post("/register", response_model=SuccessResponse, status_code=status.HTTP_201_CREATED)
 @limiter.limit("10/minute")
 async def register(request: Request, response: Response, user_in: UserCreate):
-    user = await auth_service.register_user(user_in, is_verified=False)
-    verify_token = auth_service.create_email_verification_token(user.id, user.email)
-    verify_code = await auth_service.create_email_verification_code(user.id)
-    verify_url = f"{settings.FRONTEND_URL.rstrip('/')}/verify-email?token={urllib.parse.quote(verify_token)}"
-    text_body, html_body = _build_verification_email_bodies(user.full_name, verify_code, verify_url)
-    sent = await send_email(
-        user.email,
-        "Your LearnFlow AI verification code",
-        text_body,
-        html_body=html_body,
-    )
+    user = await auth_service.register_user(user_in, is_verified=True)
+    tokens = await _issue_session_tokens(request, response, user, remember_me=True)
     user_response = UserResponse(**user.model_dump())
-    msg = (
-        "Account created. Check your email for the 6-digit verification code (or link) before signing in."
-        if sent
-        else "Account created, but verification email could not be delivered from the server. Check SMTP/HTTPS mailer configuration (Render may block SMTP port 587; set RESEND_API_KEY or BREVO_API_KEY) and click Resend Email."
-    )
     return SuccessResponse(
-        message=msg,
+        message="Account created successfully. Welcome to LearnFlow!",
         data={
             "user": user_response.model_dump(),
-            "verification_required": True,
-            "email_sent": bool(sent),
+            "tokens": tokens,
+            "verification_required": False,
         },
     )
 
@@ -229,24 +215,9 @@ async def verify_email(request: Request, body: VerifyEmailRequest):
 @router.post("/resend-verification", response_model=SuccessResponse)
 @limiter.limit("3/minute")
 async def resend_verification(request: Request, body: ResendVerificationRequest):
-    user = await auth_service.user_repo.get_by_email(str(body.email))
-    if user and getattr(user, "status", "Active") == "Active" and not getattr(user, "is_verified", True):
-        verify_token = auth_service.create_email_verification_token(user.id, user.email)
-        verify_code = await auth_service.create_email_verification_code(user.id)
-        verify_url = f"{settings.FRONTEND_URL.rstrip('/')}/verify-email?token={urllib.parse.quote(verify_token)}"
-        text_body, html_body = _build_verification_email_bodies(user.full_name, verify_code, verify_url)
-        sent = await send_email(
-            user.email,
-            "Your LearnFlow AI verification code",
-            text_body,
-            html_body=html_body,
-        )
-        if not sent:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Verification email could not be sent from the server (SMTP blocked or credentials rejected). Set BREVO_API_KEY or RESEND_API_KEY on Render, or verify SMTP settings.",
-            )
-    return SuccessResponse(message="If an unverified account exists for this email, a verification code and link have been sent.")
+    return SuccessResponse(
+        message="Email verification is disabled. You can sign in directly with your email and password."
+    )
 
 
 class LoginRequest(BaseModel):
@@ -271,11 +242,6 @@ async def login(request: Request, response: Response, login_in: LoginRequest):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not getattr(user, "is_verified", True):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Please verify your email address before signing in.",
         )
 
     if getattr(user, "totp_enabled", False) and getattr(user, "totp_secret", None):
@@ -355,11 +321,6 @@ async def login_oauth2_form(request: Request, response: Response, form_data: OAu
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
-        )
-    if not getattr(user, "is_verified", True):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Email address is not verified",
         )
     if getattr(user, "totp_enabled", False):
         raise HTTPException(

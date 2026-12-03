@@ -90,11 +90,14 @@ class ApiClient {
         }
 
         if (error.response?.status === 401) {
+          const hadActiveSession = Boolean(memoryAccessToken || tabStorage.get(STORAGE_KEYS.USER));
           setMemoryAccessToken(null);
           const cachedUser = tabStorage.get(STORAGE_KEYS.USER);
           clearAuthSession(cachedUser?.id || cachedUser?._id || null);
           const path = window.location.pathname;
           if (
+            hadActiveSession &&
+            !originalRequest?.skipSessionRedirect &&
             !path.includes("/login") &&
             !path.includes("/register") &&
             !path.includes("/session-expired") &&

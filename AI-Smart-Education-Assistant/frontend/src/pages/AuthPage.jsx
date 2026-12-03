@@ -108,9 +108,6 @@ export const AuthPage = () => {
   const [rememberMe, setRememberMe] = useState(true);
   const [twoFactorTempToken, setTwoFactorTempToken] = useState(null);
   const [twoFactorCode, setTwoFactorCode] = useState("");
-  const [pendingVerifyEmail, setPendingVerifyEmail] = useState(null);
-  const [verifyCodeInput, setVerifyCodeInput] = useState("");
-  const [verifyingCode, setVerifyingCode] = useState(false);
   
   const [networkError, setNetworkError] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
@@ -253,7 +250,6 @@ export const AuthPage = () => {
     setIsSubmittingForm(true);
     setNetworkError(null);
     setSuccessMessage(null);
-    setPendingVerifyEmail(null);
 
     try {
       const result = await login(data.email, data.password, rememberMe);
@@ -266,9 +262,6 @@ export const AuthPage = () => {
       setTimeout(() => navigate(ROUTES.dashboard, { replace: true }), 1000);
     } catch (error) {
       const msg = extractErrorMessage(error, "Invalid credentials. Please try again.");
-      if (error?.status === 403 && msg.toLowerCase().includes("verify")) {
-        setPendingVerifyEmail(String(data.email || "").trim());
-      }
       triggerError(msg);
     } finally {
       setIsSubmittingForm(false);
@@ -299,47 +292,21 @@ export const AuthPage = () => {
     setSuccessMessage(null);
 
     try {
-      await register(data.name, data.email, data.password, data.confirmPassword);
-      setPendingVerifyEmail(String(data.email || "").trim());
-      setSuccessMessage("Account created! Please check your email for a verification link before signing in.");
-      setMode("login");
-      if (soundEnabled) playSound("success");
+      const res = await register(data.name, data.email, data.password, data.confirmPassword);
+      const hasTokens = Boolean(res?.data?.tokens?.access_token);
+      if (hasTokens) {
+        triggerSuccess("Account created! Welcome to LearnFlow!");
+        setTimeout(() => navigate(ROUTES.dashboard, { replace: true }), 800);
+      } else {
+        setSuccessMessage("Account created! You can sign in now.");
+        setMode("login");
+        if (soundEnabled) playSound("success");
+      }
     } catch (error) {
       const msg = extractErrorMessage(error, "Registration failed. Please try again.");
       triggerError(msg);
     } finally {
       setIsSubmittingForm(false);
-    }
-  };
-
-  const handleResendVerification = async () => {
-    if (!pendingVerifyEmail) return;
-    setNetworkError(null);
-    try {
-      await authService.resendVerification(pendingVerifyEmail);
-      setSuccessMessage(`Verification code & link resent to ${pendingVerifyEmail}.`);
-    } catch (error) {
-      triggerError(extractErrorMessage(error, "Could not resend verification email."));
-    }
-  };
-
-  const handleVerifyCode = async () => {
-    if (!pendingVerifyEmail || !verifyCodeInput.trim() || verifyingCode) return;
-    setVerifyingCode(true);
-    setNetworkError(null);
-    try {
-      await authService.verifyEmail({
-        email: pendingVerifyEmail,
-        code: verifyCodeInput.trim(),
-      });
-      setPendingVerifyEmail(null);
-      setVerifyCodeInput("");
-      setSuccessMessage("Email verified successfully! You can now sign in.");
-      if (soundEnabled) playSound("success");
-    } catch (error) {
-      triggerError(extractErrorMessage(error, "Invalid or expired verification code."));
-    } finally {
-      setVerifyingCode(false);
     }
   };
 
@@ -525,39 +492,6 @@ export const AuthPage = () => {
                 </motion.div>
               )}
             </AnimatePresence>
-
-            {pendingVerifyEmail && (
-              <div className="mb-4 rounded-xl border border-primary-500/30 bg-primary-500/10 p-3 text-xs text-primary-700 dark:text-primary-200 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span>Need a new verification code or link for {pendingVerifyEmail}?</span>
-                  <button
-                    type="button"
-                    onClick={handleResendVerification}
-                    className="font-semibold underline hover:text-primary-500 shrink-0"
-                  >
-                    Resend Email
-                  </button>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    maxLength={6}
-                    placeholder="Enter 6-digit code"
-                    value={verifyCodeInput}
-                    onChange={(e) => setVerifyCodeInput(e.target.value.replace(/\D/g, ""))}
-                    className="input-base h-8 text-xs font-mono tracking-widest flex-1"
-                  />
-                  <button
-                    type="button"
-                    disabled={verifyingCode || verifyCodeInput.length < 6}
-                    onClick={handleVerifyCode}
-                    className="h-8 px-3 rounded-lg bg-primary-600 text-white font-semibold hover:bg-primary-700 disabled:opacity-50 shrink-0"
-                  >
-                    {verifyingCode ? "Verifying..." : "Verify Code"}
-                  </button>
-                </div>
-              </div>
-            )}
 
             <div className={`flex rounded-xl p-1 mb-8 relative ${theme === 'dark' ? 'border border-slate-700/50 bg-slate-950/50' : 'bg-slate-100'}`}>
               <motion.div 

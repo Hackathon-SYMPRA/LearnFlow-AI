@@ -50,8 +50,8 @@ export const authService = {
     return api.post("/auth/logout", {});
   },
 
-  async getCurrentUser() {
-    return api.get("/users/me");
+  async getCurrentUser(config = {}) {
+    return api.get("/users/me", { skipSessionRedirect: true, ...config });
   },
 
   async forgotPassword(email) {

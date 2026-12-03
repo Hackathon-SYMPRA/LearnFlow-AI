@@ -205,6 +205,22 @@ export const AuthProvider = ({ children }) => {
 
   const register = useCallback(async (name, email, password, confirmPassword) => {
     const response = await authService.register(name, email, password, confirmPassword);
+    const user = normalizeUser(response);
+    const tokens = response?.data?.tokens || {};
+    if (user && tokens.access_token) {
+      setMemoryAccessToken(tokens.access_token);
+      if (tokens.csrf_token) {
+        tabStorage.set("edumind_csrf_token", tokens.csrf_token);
+      }
+      tabStorage.set(STORAGE_KEYS.USER, user);
+      setState({
+        user,
+        isAuthenticated: true,
+        isLoading: false,
+        pendingTwoFactorToken: null,
+      });
+      broadcastAuth("LOGIN", user);
+    }
     return response;
   }, []);
 
