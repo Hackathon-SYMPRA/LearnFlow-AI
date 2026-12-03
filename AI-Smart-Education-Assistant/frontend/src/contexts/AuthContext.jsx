@@ -7,6 +7,7 @@ import React, {
 } from "react";
 import { STORAGE_KEYS } from "@/constants";
 import { clearAuthSession, sessionStorage as tabStorage, storage } from "@/utils/storage";
+import { setMemoryAccessToken } from "@/services/apiClient";
 import { authService } from "@/services";
 
 const AuthContext = createContext(undefined);
@@ -137,6 +138,9 @@ export const AuthProvider = ({ children }) => {
       throw new Error("Invalid login response");
     }
     const tokens = response?.data?.tokens || {};
+    if (tokens.access_token) {
+      setMemoryAccessToken(tokens.access_token);
+    }
     if (tokens.csrf_token) {
       tabStorage.set("edumind_csrf_token", tokens.csrf_token);
     }
@@ -158,6 +162,33 @@ export const AuthProvider = ({ children }) => {
       throw new Error("Invalid 2FA verification response");
     }
     const tokens = response?.data?.tokens || {};
+    if (tokens.access_token) {
+      setMemoryAccessToken(tokens.access_token);
+    }
+    if (tokens.csrf_token) {
+      tabStorage.set("edumind_csrf_token", tokens.csrf_token);
+    }
+    tabStorage.set(STORAGE_KEYS.USER, user);
+    setState({
+      user,
+      isAuthenticated: true,
+      isLoading: false,
+      pendingTwoFactorToken: null,
+    });
+    broadcastAuth("LOGIN", user);
+    return user;
+  }, []);
+
+  const exchangeOAuth = useCallback(async (code) => {
+    const response = await authService.exchangeOAuthCode(code);
+    const user = normalizeUser(response);
+    if (!user) {
+      throw new Error("Invalid OAuth exchange response");
+    }
+    const tokens = response?.data?.tokens || {};
+    if (tokens.access_token) {
+      setMemoryAccessToken(tokens.access_token);
+    }
     if (tokens.csrf_token) {
       tabStorage.set("edumind_csrf_token", tokens.csrf_token);
     }
@@ -185,6 +216,7 @@ export const AuthProvider = ({ children }) => {
     } catch {
       // ignore logout API errors, still clear local auth state
     } finally {
+      setMemoryAccessToken(null);
       clearAuthSession(activeUserId);
       setState({
         user: null,
@@ -213,6 +245,7 @@ export const AuthProvider = ({ children }) => {
         ...state,
         login,
         verifyTwoFactor,
+        exchangeOAuth,
         register,
         logout,
         refreshUser,

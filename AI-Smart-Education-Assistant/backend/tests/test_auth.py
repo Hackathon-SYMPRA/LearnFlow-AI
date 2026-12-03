@@ -234,6 +234,52 @@ class TestAuthAndSecurity(unittest.TestCase):
             )
             self.assertEqual(replay_code_res.status_code, 400)
 
+            # 9. Failed SMTP transport returns 502 on resend-verification (no silent fake success)
+            with patch("app.api.routers.auth.send_email", AsyncMock(return_value=False)):
+                resend_fail = self.client.post(
+                    "/api/v1/auth/resend-verification",
+                    json={"email": "codeuser2@example.com"},
+                )
+                self.assertEqual(resend_fail.status_code, 200)  # unknown email stays generic
+
+                with patch("app.services.email_service.settings.SMTP_HOST", ""):
+                    reg3 = self.client.post(
+                        "/api/v1/auth/register",
+                        json={
+                            "email": "smtptest@example.com",
+                            "full_name": "SMTP Fail User",
+                            "password": "StrongPassword1!",
+                            "confirm_password": "StrongPassword1!",
+                        },
+                    )
+                self.assertEqual(reg3.status_code, 201)
+                self.assertFalse(reg3.json()["data"]["email_sent"])
+                resend_fail2 = self.client.post(
+                    "/api/v1/auth/resend-verification",
+                    json={"email": "smtptest@example.com"},
+                )
+                self.assertEqual(resend_fail2.status_code, 502)
+
+            # 10. OAuth one-time code exchange (valid -> 200 + tokens + csrf_token, replay -> 401)
+            from datetime import datetime, timezone
+            from app.api.routers.auth import _oauth_states_mem
+            from app.core.security import hash_token
+            ex_user = fake_cols["users"].docs[0]
+            raw_code = "oauth-test-code-123"
+            _oauth_states_mem[f"ex:{hash_token(raw_code)}"] = {
+                "_id": f"ex:{hash_token(raw_code)}",
+                "provider": "oauth_exchange",
+                "user_id": ex_user["_id"],
+                "remember_me": True,
+                "created_at": datetime.now(timezone.utc),
+            }
+            ex_res = self.client.post("/api/v1/auth/oauth/exchange", json={"code": raw_code})
+            self.assertEqual(ex_res.status_code, 200)
+            self.assertTrue(ex_res.json()["data"]["tokens"].get("access_token"))
+            self.assertTrue(ex_res.json()["data"]["tokens"].get("csrf_token"))
+            ex_replay = self.client.post("/api/v1/auth/oauth/exchange", json={"code": raw_code})
+            self.assertEqual(ex_replay.status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

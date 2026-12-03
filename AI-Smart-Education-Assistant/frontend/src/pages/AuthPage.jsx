@@ -97,7 +97,7 @@ const GitHubIcon = () => (
 export const AuthPage = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { login, verifyTwoFactor, register } = useAuth();
+  const { login, verifyTwoFactor, exchangeOAuth, register } = useAuth();
   const { theme, toggleTheme } = useTheme();
   
   const [mode, setMode] = useState(() =>
@@ -358,13 +358,41 @@ export const AuthPage = () => {
     }
   };
 
+  const oauthCodeAttemptedRef = useRef(null);
+
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     const oauthErr = params.get("oauth_error");
     if (oauthErr) {
       setNetworkError(`OAuth sign-in error: ${oauthErr}`);
+      return;
     }
-  }, [location.search]);
+    const oauthCode = params.get("oauth_code");
+    if (oauthCode && oauthCodeAttemptedRef.current !== oauthCode) {
+      oauthCodeAttemptedRef.current = oauthCode;
+      setIsSubmittingForm(true);
+      setNetworkError(null);
+      exchangeOAuth(oauthCode)
+        .then(() => {
+          setOrbState("success");
+          setSuccessMessage("Signed in successfully!");
+          setSubmitSuccess(true);
+          navigate(ROUTES.dashboard, { replace: true });
+        })
+        .catch((error) => {
+          const msg =
+            error?.response?.data?.detail ||
+            error?.details ||
+            error?.message ||
+            "OAuth sign-in could not be completed. Please try again.";
+          setOrbState("error");
+          setNetworkError(typeof msg === "string" ? msg : JSON.stringify(msg));
+        })
+        .finally(() => {
+          setIsSubmittingForm(false);
+        });
+    }
+  }, [location.search, exchangeOAuth, navigate]);
 
   const toggleMode = (m) => {
     if (soundEnabled) playSound("click");

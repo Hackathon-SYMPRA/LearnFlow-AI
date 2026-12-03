@@ -40,7 +40,9 @@ class Settings(BaseSettings):
     ]
     FRONTEND_URL: str = "https://learn-flow-ai-roan.vercel.app"
 
-    # Pluggable Email / SMTP (dev falls back to outbox log without returning secrets to clients)
+    # Pluggable Email / SMTP + HTTPS API fallback (Brevo / Resend bypass blocked SMTP ports on PaaS)
+    RESEND_API_KEY: str = ""
+    BREVO_API_KEY: str = ""
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
     SMTP_USER: str = ""

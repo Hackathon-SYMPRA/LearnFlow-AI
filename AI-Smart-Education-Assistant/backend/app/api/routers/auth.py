@@ -160,18 +160,24 @@ async def register(request: Request, response: Response, user_in: UserCreate):
     verify_code = await auth_service.create_email_verification_code(user.id)
     verify_url = f"{settings.FRONTEND_URL.rstrip('/')}/verify-email?token={urllib.parse.quote(verify_token)}"
     text_body, html_body = _build_verification_email_bodies(user.full_name, verify_code, verify_url)
-    await send_email(
+    sent = await send_email(
         user.email,
         "Your LearnFlow AI verification code",
         text_body,
         html_body=html_body,
     )
     user_response = UserResponse(**user.model_dump())
+    msg = (
+        "Account created. Check your email for the 6-digit verification code (or link) before signing in."
+        if sent
+        else "Account created, but verification email could not be delivered from the server. Check SMTP/HTTPS mailer configuration (Render may block SMTP port 587; set RESEND_API_KEY or BREVO_API_KEY) and click Resend Email."
+    )
     return SuccessResponse(
-        message="Account created. Check your email for the 6-digit verification code (or link) before signing in.",
+        message=msg,
         data={
             "user": user_response.model_dump(),
             "verification_required": True,
+            "email_sent": bool(sent),
         },
     )
 
@@ -229,12 +235,17 @@ async def resend_verification(request: Request, body: ResendVerificationRequest)
         verify_code = await auth_service.create_email_verification_code(user.id)
         verify_url = f"{settings.FRONTEND_URL.rstrip('/')}/verify-email?token={urllib.parse.quote(verify_token)}"
         text_body, html_body = _build_verification_email_bodies(user.full_name, verify_code, verify_url)
-        await send_email(
+        sent = await send_email(
             user.email,
             "Your LearnFlow AI verification code",
             text_body,
             html_body=html_body,
         )
+        if not sent:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Verification email could not be sent from the server (SMTP blocked or credentials rejected). Set BREVO_API_KEY or RESEND_API_KEY on Render, or verify SMTP settings.",
+            )
     return SuccessResponse(message="If an unverified account exists for this email, a verification code and link have been sent.")
 
 
@@ -721,6 +732,73 @@ async def oauth_callback(
             oauth_providers={prov: provider_uid},
         )
 
-    redirect_resp = RedirectResponse(f"{settings.FRONTEND_URL.rstrip('/')}/dashboard")
-    await _issue_session_tokens(request, redirect_resp, user, remember_me=True)
-    return redirect_resp
+    raw_exchange_code = secrets.token_urlsafe(32)
+    code_hash = hash_token(raw_exchange_code)
+    rec = {
+        "_id": f"ex:{code_hash}",
+        "provider": "oauth_exchange",
+        "user_id": user.id,
+        "remember_me": True,
+        "created_at": datetime.now(timezone.utc),
+    }
+    _oauth_states_mem[rec["_id"]] = rec
+    try:
+        db = get_database()
+        await db["oauth_states"].insert_one(rec)
+    except Exception:
+        pass
+
+    return RedirectResponse(
+        f"{settings.FRONTEND_URL.rstrip('/')}/login?oauth_code={urllib.parse.quote(raw_exchange_code)}"
+    )
+
+
+class OAuthExchangeRequest(BaseModel):
+    code: str
+
+
+@router.post("/oauth/exchange", response_model=SuccessResponse)
+@limiter.limit("20/minute")
+async def exchange_oauth_code(request: Request, response: Response, body: OAuthExchangeRequest):
+    raw_code = (body.code or "").strip()
+    if not raw_code:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing OAuth exchange code")
+    key = f"ex:{hash_token(raw_code)}"
+    rec = _oauth_states_mem.pop(key, None)
+    if not rec:
+        try:
+            db = get_database()
+            rec = await db["oauth_states"].find_one({"_id": key, "provider": "oauth_exchange"})
+            if rec:
+                await db["oauth_states"].delete_one({"_id": key})
+        except Exception:
+            rec = None
+    else:
+        try:
+            db = get_database()
+            await db["oauth_states"].delete_one({"_id": key})
+        except Exception:
+            pass
+
+    if not rec or rec.get("provider") != "oauth_exchange":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or already used OAuth code")
+
+    created = rec.get("created_at")
+    if created:
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) - created > timedelta(minutes=2):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="OAuth exchange code expired")
+
+    user = await auth_service.user_repo.get_by_id(rec["user_id"])
+    if not user or getattr(user, "status", "Active") != "Active":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+
+    tokens = await _issue_session_tokens(request, response, user, remember_me=bool(rec.get("remember_me", True)))
+    return SuccessResponse(
+        message="OAuth sign-in successful",
+        data={
+            "user": UserResponse(**user.model_dump()).model_dump(),
+            "tokens": tokens,
+        },
+    )

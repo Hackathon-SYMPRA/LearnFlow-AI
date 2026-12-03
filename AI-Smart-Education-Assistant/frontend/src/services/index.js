@@ -42,6 +42,10 @@ export const authService = {
     return api.get(`/auth/oauth/${provider}/url`);
   },
 
+  async exchangeOAuthCode(code) {
+    return api.post("/auth/oauth/exchange", { code });
+  },
+
   async logout() {
     return api.post("/auth/logout", {});
   },

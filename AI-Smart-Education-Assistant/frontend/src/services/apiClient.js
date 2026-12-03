@@ -4,6 +4,13 @@ import { clearAuthSession, sessionStorage as tabStorage } from "@/utils/storage"
 
 const SAFE_METHODS = new Set(["get", "head", "options"]);
 
+// Ephemeral in-memory access token fallback (never stored in localStorage/sessionStorage)
+let memoryAccessToken = null;
+
+export const setMemoryAccessToken = (token) => {
+  memoryAccessToken = token || null;
+};
+
 export const readCsrfToken = () => {
   if (typeof document !== "undefined") {
     const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
@@ -29,7 +36,7 @@ class ApiClient {
   setupInterceptors() {
     this.instance.interceptors.request.use(
       (config) => {
-        const token = tabStorage.get(STORAGE_KEYS.TOKEN);
+        const token = memoryAccessToken || tabStorage.get(STORAGE_KEYS.TOKEN);
         if (token && config.headers) {
           config.headers.Authorization = `Bearer ${token}`;
         }
@@ -73,6 +80,7 @@ class ApiClient {
               tabStorage.set("edumind_csrf_token", tokens.csrf_token);
             }
             if (tokens?.access_token) {
+              setMemoryAccessToken(tokens.access_token);
               originalRequest.headers.Authorization = `Bearer ${tokens.access_token}`;
             }
             return this.instance(originalRequest);
@@ -82,6 +90,7 @@ class ApiClient {
         }
 
         if (error.response?.status === 401) {
+          setMemoryAccessToken(null);
           const cachedUser = tabStorage.get(STORAGE_KEYS.USER);
           clearAuthSession(cachedUser?.id || cachedUser?._id || null);
           const path = window.location.pathname;
